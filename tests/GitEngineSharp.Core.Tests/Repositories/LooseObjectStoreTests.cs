@@ -189,6 +189,38 @@ public sealed class LooseObjectStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Directories_can_be_deleted_at_the_same_time()
+    {
+        using var stop = new CancellationTokenSource();
+        var cleaning = Task.Run(
+            () =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    _git.Git("prune", "--expire=1.hour.ago");
+                }
+            },
+            Token);
+        try
+        {
+            for (var i = 0; i < 500; i++)
+            {
+                var blob = GitBlob.Create(Encoding.ASCII.GetBytes($"content {i}"), GitHashAlgorithm.Sha1);
+                await CreateStore().WriteAsync(ObjectSource.FromObject(blob), Token);
+                var path = GetPath(blob.Id);
+                Assert.True(File.Exists(path));
+                File.SetAttributes(path, FileAttributes.Normal);
+                File.Delete(path);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await cleaning;
+        }
+    }
+
+    [Fact]
     public async Task Existing_object_is_kept_and_marked_as_useful()
     {
         var id = ObjectId.Parse(_git.GitWithInput("content"u8, "hash-object", "-w", "--stdin"));
@@ -264,8 +296,10 @@ public sealed class LooseObjectStoreTests : IDisposable
     [InlineData("none", false, false, false, false, false)]
     [InlineData("committed", true, true, true, false, true)]
     [InlineData("added,-loose-object", true, true, true, true, true)]
-    [InlineData("none,index", false, false, false, true, false)]
-    [InlineData("-pack, unknown", false, false, true, false, false)]
+    [InlineData("none,index", false, true, true, true, false)]
+    [InlineData("index, none", false, false, false, true, false)]
+    [InlineData("obj,none", true, true, false, false, false)]
+    [InlineData("-pack, unknown,", false, false, false, false, false)]
     public void Hardened_files_are_chosen_by_the_configuration(
         string? value, bool looseObjects, bool packs, bool indexes, bool index, bool references)
     {
@@ -278,6 +312,9 @@ public sealed class LooseObjectStoreTests : IDisposable
         Assert.Equal(
             (looseObjects, packs, indexes, index, references),
             (settings.IncludesLooseObjects, settings.IncludesPacks, settings.IncludesPackIndexes, settings.IncludesIndex, settings.IncludesReferences));
+
+        _git.Git("config", "core.fsyncObjectFiles", "true");
+        Assert.True(HardeningSettings.Read(ReadConfiguration()).IncludesLooseObjects);
     }
 
     private static ObjectSource FromStream(ObjectId id, long length, byte[] content) =>

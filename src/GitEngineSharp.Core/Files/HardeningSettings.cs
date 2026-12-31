@@ -10,6 +10,21 @@ internal sealed class HardeningSettings
     private const Parts DerivedMetadata = Parts.PackMetadata | Parts.CommitGraph;
     private const Parts Default = Parts.Pack | DerivedMetadata;
 
+    private static readonly (string Name, Parts Parts)[] Names =
+    [
+        ("loose-object", Parts.LooseObject),
+        ("pack", Parts.Pack),
+        ("pack-metadata", Parts.PackMetadata),
+        ("commit-graph", Parts.CommitGraph),
+        ("index", Parts.Index),
+        ("reference", Parts.Reference),
+        ("objects", Objects),
+        ("derived-metadata", DerivedMetadata),
+        ("committed", Objects | Parts.Reference),
+        ("added", Objects | Parts.Reference | Parts.Index),
+        ("all", Objects | DerivedMetadata | Parts.Index | Parts.Reference),
+    ];
+
     private readonly Parts _parts;
 
     private HardeningSettings(Parts parts) => _parts = parts;
@@ -38,51 +53,43 @@ internal sealed class HardeningSettings
 
     public static HardeningSettings Read(GitConfiguration configuration)
     {
-        // An old setting, which still has an effect.
         var parts = Default;
+        if (configuration.GetString("core.fsync") is { } text)
+        {
+            parts = Parse(text);
+        }
+
+        // An old setting, which still has an effect, whatever the other one says.
         if (configuration.GetBoolean("core.fsyncObjectFiles") == true)
         {
             parts |= Parts.LooseObject;
         }
 
-        if (configuration.GetString("core.fsync") is not { } text)
-        {
-            return new HardeningSettings(parts);
-        }
+        return new HardeningSettings(parts);
+    }
 
-        var (added, removed) = (Parts.None, Parts.None);
-        parts = Default;
-        foreach (var item in text.Split([',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
+    private static Parts Parse(string text)
+    {
+        var (start, added, removed) = (Default, Parts.None, Parts.None);
+        var items = text.Split(',').Select(item => item.TrimStart([' ', '\t', '\r', '\n'])).Where(item => item.Length > 0).ToList();
+        for (var i = 0; i < items.Count; i++)
         {
-            if (item == "none")
+            // Git only recognizes "none" in the last position.
+            if (items[i] == "none" && i == items.Count - 1)
             {
-                parts = Parts.None;
+                start = Parts.None;
                 continue;
             }
 
-            // An unknown part belongs to another version of Git.
-            var isRemoved = item[0] == '-';
-            var part = GetParts(isRemoved ? item[1..] : item);
-            added |= isRemoved ? Parts.None : part;
-            removed |= isRemoved ? part : Parts.None;
+            // Names can be abbreviated, and then designate several parts. An unknown one belongs to another version of Git.
+            var isRemoved = items[i][0] == '-';
+            var name = items[i][(isRemoved ? 1 : 0)..];
+            var parts = Names.Where(n => name.Length > 0 && n.Name.StartsWith(name, StringComparison.Ordinal))
+                .Aggregate(Parts.None, (all, n) => all | n.Parts);
+            added |= isRemoved ? Parts.None : parts;
+            removed |= isRemoved ? parts : Parts.None;
         }
 
-        return new HardeningSettings((parts & ~removed) | added);
+        return (start & ~removed) | added;
     }
-
-    private static Parts GetParts(string name) => name switch
-    {
-        "loose-object" => Parts.LooseObject,
-        "pack" => Parts.Pack,
-        "pack-metadata" => Parts.PackMetadata,
-        "commit-graph" => Parts.CommitGraph,
-        "index" => Parts.Index,
-        "reference" => Parts.Reference,
-        "objects" => Objects,
-        "committed" => Objects | Parts.Reference,
-        "derived-metadata" => DerivedMetadata,
-        "added" => Objects | Parts.Reference | Parts.Index,
-        "all" => Objects | DerivedMetadata | Parts.Index | Parts.Reference,
-        _ => Parts.None,
-    };
 }

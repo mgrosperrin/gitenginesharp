@@ -14,6 +14,7 @@ namespace GitEngineSharp.Repositories;
 internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algorithm)
 {
     private const int BufferLength = 32 * 1024;
+    private const int MaxAttempts = 100;
 
     // As in Git, no one can change the file.
     private const UnixFileMode Mode = UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
@@ -53,7 +54,7 @@ internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algori
         try
         {
             var (type, length) = ReadHeader(reader, buffer, out var headerLength, out var available);
-            if (length > maxLength)
+            if (length > Math.Min(maxLength, Array.MaxLength))
             {
                 throw new GitInvalidDataException($"The object {id} has {length} bytes, more than the limit of {maxLength}.");
             }
@@ -127,17 +128,17 @@ internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algori
 
         var path = GetPath(source.Id);
         var parent = Path.GetDirectoryName(path)!;
-        if (!Directory.Exists(parent))
-        {
-            Directory.CreateDirectory(parent);
-            Options.Permissions?.Apply(parent);
-        }
 
         // "git gc" deletes the old files that have this prefix.
         var temporary = Path.Join(parent, $"tmp_obj_{Guid.NewGuid():N}");
         try
         {
-            await WriteFileAsync(temporary, source, cancellationToken).ConfigureAwait(false);
+            var file = CreateFile(temporary, parent);
+            await using (file.ConfigureAwait(false))
+            {
+                await WriteFileAsync(file, source, cancellationToken).ConfigureAwait(false);
+            }
+
             Options.Permissions?.Apply(temporary);
             Install(temporary, path);
         }
@@ -195,7 +196,7 @@ internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algori
 
     private static IOException CreateChanged(ObjectSource source) => new($"The content of the object {source.Id} changed after it was added.");
 
-    private async ValueTask WriteFileAsync(string path, ObjectSource source, CancellationToken cancellationToken)
+    private FileStream CreateFile(string path, string parent)
     {
         var options = new FileStreamOptions
         {
@@ -209,20 +210,37 @@ internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algori
             options.UnixCreateMode = Mode;
         }
 
-        var file = new FileStream(path, options);
-        await using (file.ConfigureAwait(false))
+        for (var i = 1; ; i++)
         {
-            var stream = new ZLibStream(file, new ZLibCompressionOptions { CompressionLevel = Options.CompressionLevel }, leaveOpen: true);
-            await using (stream.ConfigureAwait(false))
+            if (!Directory.Exists(parent))
             {
-                await WriteContentAsync(stream, source, cancellationToken).ConfigureAwait(false);
+                Directory.CreateDirectory(parent);
+                Options.Permissions?.Apply(parent);
             }
 
-            await file.FlushAsync(cancellationToken).ConfigureAwait(false);
-            if (Options.IsHardened)
+            try
             {
-                file.Flush(flushToDisk: true);
+                return new FileStream(path, options);
             }
+            catch (DirectoryNotFoundException) when (i < MaxAttempts)
+            {
+                // "git gc" has just deleted the directory because it was empty.
+            }
+        }
+    }
+
+    private async ValueTask WriteFileAsync(FileStream file, ObjectSource source, CancellationToken cancellationToken)
+    {
+        var stream = new ZLibStream(file, new ZLibCompressionOptions { CompressionLevel = Options.CompressionLevel }, leaveOpen: true);
+        await using (stream.ConfigureAwait(false))
+        {
+            await WriteContentAsync(stream, source, cancellationToken).ConfigureAwait(false);
+        }
+
+        await file.FlushAsync(cancellationToken).ConfigureAwait(false);
+        if (Options.IsHardened)
+        {
+            file.Flush(flushToDisk: true);
         }
     }
 
