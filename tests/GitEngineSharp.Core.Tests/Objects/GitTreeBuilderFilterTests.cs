@@ -1,6 +1,7 @@
 using System.IO.Pipelines;
 using System.Text;
 using GitEngineSharp.Packs;
+using GitEngineSharp.Repositories;
 using GitEngineSharp.Tests;
 
 namespace GitEngineSharp.Core.Tests.Objects;
@@ -303,8 +304,8 @@ public sealed class GitTreeBuilderFilterTests : IDisposable
         var repository = new GitRepository(GitHashAlgorithm.Sha1);
         _repositories.Add(repository);
         var limits = new PackLimits(1 << 30, 1 << 30, 1 << 30, 1 << 30);
-        var received = await repository.Objects.ReceiveAsync(PipeReader.Create(new MemoryStream(pack)), limits, Cancellation);
-        repository.Objects.Add(received, received.Entries.Keys, new HashSet<ObjectId>());
+        var received = await ((MemoryObjectStore)repository.Objects).ReceiveAsync(PipeReader.Create(new MemoryStream(pack)), limits, Cancellation);
+        ((MemoryObjectStore)repository.Objects).Add(received, received.Entries.Keys, new HashSet<ObjectId>());
         return (repository, commit);
     }
 }
