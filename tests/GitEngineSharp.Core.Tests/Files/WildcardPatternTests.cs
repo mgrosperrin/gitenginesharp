@@ -46,6 +46,8 @@ public class WildcardPatternTests
     }
 
     [Theory]
+    [InlineData("a[[:space:]]", "a\n", true, true)]
+    [InlineData("a[[:space:]]", "a\v", false, false)]
     [InlineData("a*b", "a/b", false, true)]
     [InlineData("a?b", "a/b", false, true)]
     [InlineData("A[B-C]", "ab", true, true)]
@@ -53,6 +55,9 @@ public class WildcardPatternTests
     [InlineData("\\*", "*", true, true)]
     [InlineData("\\*", "a", true, false)]
     [InlineData("a\\", "a\\", true, false)]
+    [InlineData("a/**\\/b", "a/c/d/b", true, true)]
+    [InlineData("a/**\\/b", "a/b", true, false)]
+    [InlineData("a**\\/b", "a/c/b", true, false)]
     public void Options_and_escapes(string pattern, string text, bool isPath, bool expected) =>
         Assert.Equal(expected, new WildcardPattern(Encoding.UTF8.GetBytes(pattern), isPath, ignoreCase: true).IsMatch(Encoding.UTF8.GetBytes(text)));
 

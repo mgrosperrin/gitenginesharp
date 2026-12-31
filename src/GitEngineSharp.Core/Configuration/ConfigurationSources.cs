@@ -31,6 +31,9 @@ internal sealed record ConfigurationSources
     /// <summary>The home directory, which "~" designates, or null if it is unknown.</summary>
     public string? Home { get; init; }
 
+    /// <summary>The directory of the user for files such as "ignore", or null if it is unknown. The variable GIT_CONFIG_GLOBAL does not change it.</summary>
+    public string? UserDirectory { get; init; }
+
     /// <summary>The keys and the values of the environment variables.</summary>
     public IReadOnlyList<KeyValuePair<string, string>> EnvironmentValues { get; init; } = [];
 
@@ -44,11 +47,13 @@ internal sealed record ConfigurationSources
     public static ConfigurationSources FromEnvironment(Func<string, string?> getVariable)
     {
         var home = GetHome(getVariable);
+        var userDirectory = GetUserDirectory(getVariable, home);
         return new ConfigurationSources
         {
             Home = home,
             SystemFile = IsTrue(getVariable("GIT_CONFIG_NOSYSTEM")) ? null : getVariable("GIT_CONFIG_SYSTEM") ?? FindSystemFile(getVariable("PATH")),
-            GlobalFiles = GetGlobalFiles(getVariable, home),
+            UserDirectory = userDirectory,
+            GlobalFiles = GetGlobalFiles(getVariable, home, userDirectory),
             EnvironmentValues = ReadValues(getVariable),
         };
     }
@@ -77,17 +82,22 @@ internal sealed record ConfigurationSources
         return home.Length > 0 && Directory.Exists(home) ? home : getVariable("USERPROFILE");
     }
 
-    private static string[] GetGlobalFiles(Func<string, string?> getVariable, string? home)
+    private static string? GetUserDirectory(Func<string, string?> getVariable, string? home)
+    {
+        var directory = getVariable("XDG_CONFIG_HOME") is { Length: > 0 } configuration
+            ? configuration
+            : home is null ? null : Path.Join(home, ".config");
+        return directory is null ? null : Path.Join(directory, "git");
+    }
+
+    private static string[] GetGlobalFiles(Func<string, string?> getVariable, string? home, string? userDirectory)
     {
         if (getVariable("GIT_CONFIG_GLOBAL") is { } file)
         {
             return [file];
         }
 
-        var directory = getVariable("XDG_CONFIG_HOME") is { Length: > 0 } configuration
-            ? configuration
-            : home is null ? null : Path.Join(home, ".config");
-        string?[] files = [directory is null ? null : Path.Join(directory, "git", "config"), home is null ? null : Path.Join(home, ".gitconfig")];
+        string?[] files = [userDirectory is null ? null : Path.Join(userDirectory, "config"), home is null ? null : Path.Join(home, ".gitconfig")];
         return [.. files.OfType<string>()];
     }
 
