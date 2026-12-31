@@ -50,7 +50,7 @@ public sealed class GitTag : GitObject
     public static GitTag Create(
         string name, ObjectId targetId, GitIdentity tagger, string message, GitObjectType targetType = GitObjectType.Commit)
     {
-        ReferenceNameRules.GetTagName(name);
+        ReferenceNameRules.ThrowIfCreationRefused(ReferenceNameRules.GetTagName(name), nameof(name));
         ArgumentNullException.ThrowIfNull(tagger);
         tagger.ThrowIfNotWritable(nameof(tagger));
         ArgumentNullException.ThrowIfNull(message);
