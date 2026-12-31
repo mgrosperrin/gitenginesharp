@@ -9,6 +9,7 @@ Closes #
 - [ ] Tests added, including cross-checks with Git if a format or behavior is involved
 - [ ] Unsupported features: error, property and option provided
 - [ ] No code copied or transposed from Git
+- [ ] `README.md` updated if usage or project status changes
 - [ ] `docs/plan.md` updated if a decision changes
 
 ## Points of attention

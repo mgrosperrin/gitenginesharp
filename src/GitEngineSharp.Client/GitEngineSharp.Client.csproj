@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Git client library written entirely in .NET with no native dependency.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../GitEngineSharp.Core/GitEngineSharp.Core.csproj" />
+    <InternalsVisibleTo Include="GitEngineSharp.Client.Tests" />
+    <InternalsVisibleTo Include="GitEngineSharp.Benchmarks" />
+  </ItemGroup>
+
+</Project>

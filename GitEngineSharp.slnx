@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GitEngineSharp.Client/GitEngineSharp.Client.csproj" />
+    <Project Path="src/GitEngineSharp.Core/GitEngineSharp.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GitEngineSharp.Client.Tests/GitEngineSharp.Client.Tests.csproj" />
+    <Project Path="tests/GitEngineSharp.Core.Tests/GitEngineSharp.Core.Tests.csproj" />
+    <Project Path="tests/GitEngineSharp.Packaging.Tests/GitEngineSharp.Packaging.Tests.csproj" />
+  </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/GitEngineSharp.Benchmarks/GitEngineSharp.Benchmarks.csproj" />
+  </Folder>
+</Solution>

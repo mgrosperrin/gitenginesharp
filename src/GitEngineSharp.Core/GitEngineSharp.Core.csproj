@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Git objects, packs, references and protocol messages, written entirely in .NET with no native dependency.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GitEngineSharp.Client" />
+    <InternalsVisibleTo Include="GitEngineSharp.Core.Tests" />
+    <InternalsVisibleTo Include="GitEngineSharp.Client.Tests" />
+    <InternalsVisibleTo Include="GitEngineSharp.Benchmarks" />
+  </ItemGroup>
+
+</Project>
