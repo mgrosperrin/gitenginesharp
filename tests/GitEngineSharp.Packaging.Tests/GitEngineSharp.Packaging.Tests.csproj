@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Sample.cs contains the forbidden calls that the scanner must find. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Building the libraries also produces their packages. -->
+    <ProjectReference Include="../../src/GitEngineSharp.Core/GitEngineSharp.Core.csproj" />
+    <ProjectReference Include="../../src/GitEngineSharp.Client/GitEngineSharp.Client.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="PackageDirectory" Value="$(ArtifactsPath)/package/$(Configuration.ToLowerInvariant())" />
+    <AssemblyMetadata Include="PackageVersion" Value="$(PackageVersion)" />
+  </ItemGroup>
+
+</Project>

@@ -54,6 +54,7 @@ This convention takes precedence over any branch name suggested by a tool.
 
 - One step is one pull request to `main`, tests included.
 - The body contains `Closes #<number>` and follows the repository template.
+- Update `README.md` whenever the step changes what users can do, the status of the project or how to use it.
 - Pull requests are squash-merged: the title becomes the commit message. It describes the change in the imperative mood ("Add the ObjectId type").
 - Only the maintainer merges.
 - Never disable or skip a test to get a green CI.
@@ -76,4 +77,16 @@ This convention takes precedence over any branch name suggested by a tool.
 - Isolate Git from the machine's configuration: `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` pointing to an empty file, fixed identity and dates.
 - No external network access in pull request tests.
 
-Step 1.1 will add the build and test commands here.
+## Commands
+
+Requires the .NET SDK version given in `global.json`, and `git` for the tests.
+
+```shell
+dotnet build                               # also produces the packages in artifacts/package
+dotnet test                                # all tests
+dotnet test --project tests/GitEngineSharp.Core.Tests
+dotnet format --verify-no-changes          # formatting and code style
+dotnet run -c Release --project benchmarks/GitEngineSharp.Benchmarks -- --filter '*'
+```
+
+The packaging tests fail if a package contains anything but the managed library, or if shipped code uses `Process`, `DllImport` or another native entry point.
