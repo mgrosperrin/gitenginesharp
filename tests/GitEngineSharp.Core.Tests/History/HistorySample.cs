@@ -3,6 +3,7 @@ using System.IO.Pipelines;
 using System.Text;
 using GitEngineSharp.Objects;
 using GitEngineSharp.Packs;
+using GitEngineSharp.Repositories;
 using GitEngineSharp.Tests;
 
 namespace GitEngineSharp.Core.Tests.History;
@@ -23,7 +24,7 @@ internal sealed class HistorySample : IDisposable
     public IReadOnlyList<ObjectId> Ids => _ids;
 
     /// <summary>Creates a history with several roots, merges of up to four parents, equal dates and wrong ones.</summary>
-    public static async Task<HistorySample> CreateRandomAsync(int seed, int count, GitHashAlgorithm algorithm = GitHashAlgorithm.Sha1, int wrongDates = 5)
+    public static async Task<HistorySample> CreateRandomAsync(int seed, int count, GitHashAlgorithm algorithm = GitHashAlgorithm.Sha1, int wrongDates = 5, bool uniqueDates = false)
     {
         var random = new Random(seed);
         var result = new HistorySample(algorithm);
@@ -36,7 +37,7 @@ internal sealed class HistorySample : IDisposable
                 parents.Add(Math.Max(1, i - 1 - random.Next(6)));
             }
 
-            var date = 1700000000 + (i / 2 * 100) - (random.Next(100) < wrongDates ? random.Next(3000) : 0);
+            var date = 1700000000 + (uniqueDates ? i * 50 : i / 2 * 100) - (random.Next(100) < wrongDates ? random.Next(3000) : 0);
             var changes = Enumerable.Range(0, random.Next(3))
                 .Select(_ => (Path: random.Next(4) switch { 0 => "a", 1 => "d/a", 2 => "d/e/b", _ => "d.x" }, Value: random.Next(4)));
             result.Add(date, [.. parents.Distinct()], [.. changes.Select(c => (c.Path, c.Value == 0 ? null : $"{c.Value}"))]);
@@ -93,6 +94,13 @@ internal sealed class HistorySample : IDisposable
         return (await ReadPackAsync(stream.ToArray(), GitHashAlgorithm.Sha1, new HashSet<ObjectId>()), ids);
     }
 
+    /// <summary>Reads the objects again, with the tags that Git has created.</summary>
+    public async Task ReloadAsync()
+    {
+        Repository.Dispose();
+        Repository = await ReadAllAsync();
+    }
+
     /// <summary>Reads what a client would have if Git gave it only some commits, the others being missing.</summary>
     public async Task<GitRepository> ReadTruncatedAsync(IEnumerable<ObjectId> commits, IReadOnlySet<ObjectId> shallow)
     {
@@ -135,14 +143,20 @@ internal sealed class HistorySample : IDisposable
             _ids[int.Parse(parts[0][1..], CultureInfo.InvariantCulture) - 1] = ObjectId.Parse(parts[1]);
         }
 
-        var objects = Git.Git("cat-file", "--batch-all-objects", "--batch-check=%(objectname)");
-        Repository = await ReadAsync(objects + "\n", new HashSet<ObjectId>());
+        Repository = await ReadAllAsync();
     }
+
+    private Task<GitRepository> ReadAllAsync() =>
+        ReadAsync(Git.Git("cat-file", "--batch-all-objects", "--batch-check=%(objectname)") + "\n", new HashSet<ObjectId>());
 
     private async Task<GitRepository> ReadAsync(string objects, IReadOnlySet<ObjectId> shallow)
     {
         var bytes = Git.Run(Encoding.UTF8.GetBytes(objects), "pack-objects", "-q", "--stdout");
-        return await ReadPackAsync(bytes, _ids[0].Algorithm, shallow);
+        var repository = await ReadPackAsync(bytes, _ids[0].Algorithm, shallow);
+        var tags = Git.Git("for-each-ref", "--format=%(objectname) %(refname)", "refs/tags/")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ')).Where(l => repository.Contains(ObjectId.Parse(l[0])));
+        repository.References.Values = tags.ToDictionary(t => new GitPath(t[1]), t => ReferenceValue.To(ObjectId.Parse(t[0])));
+        return repository;
     }
 
     private static async Task<GitRepository> ReadPackAsync(byte[] bytes, GitHashAlgorithm algorithm, IReadOnlySet<ObjectId> shallow)

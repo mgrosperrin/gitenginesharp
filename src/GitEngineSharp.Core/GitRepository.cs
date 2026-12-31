@@ -162,6 +162,40 @@ public sealed class GitRepository : IDisposable
             graph, graph.Resolve(firstId, cancellationToken), graph.Resolve(secondId, cancellationToken), cancellationToken);
     }
 
+    /// <summary>
+    /// Counts a commit and its ancestors, like "git rev-list --count". With <see cref="GitHistoryOptions.Excluded"/>, this is the
+    /// distance between two commits.
+    /// </summary>
+    /// <param name="tipId">Where to start: a commit or an annotated tag.</param>
+    /// <param name="options">Which commits to count, or null for all of them.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The number of commits.</returns>
+    /// <exception cref="ArgumentException">A path is invalid.</exception>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitTruncatedHistoryException">The history is truncated, and what is missing could change the number.</exception>
+    /// <exception cref="GitException">An ID does not designate a commit, or a commit is corrupted.</exception>
+    public int CountHistory(ObjectId tipId, GitHistoryOptions? options = null, CancellationToken cancellationToken = default) =>
+        new HistoryWalker(new CommitGraph(Objects), [tipId], options ?? new GitHistoryOptions(), cancellationToken).Walk(cancellationToken).Count();
+
+    /// <summary>Finds the nearest tag in the history of a commit, and the number of commits since this tag, like "git describe".</summary>
+    /// <param name="commitId">A commit or an annotated tag.</param>
+    /// <param name="options">Which tags to consider, or null for all the annotated ones.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The tag from which there are the fewest commits, or null if there is none.</returns>
+    /// <remarks>
+    /// As in Git, only the ten most recent commits that have a tag are compared. The distance is exact, and thus that of
+    /// "git rev-list --count". "git describe" can give a larger one if commits have the same date or a wrong one.
+    /// </remarks>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitTruncatedHistoryException">The history is truncated, and what is missing could change the result.</exception>
+    /// <exception cref="GitException">The ID does not designate a commit, or an object is corrupted.</exception>
+    public GitNearestTag? FindNearestTag(ObjectId commitId, GitNearestTagOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        var graph = new CommitGraph(Objects);
+        return NearestTagFinder.Find(
+            this, graph, graph.Resolve(commitId, cancellationToken), options ?? new GitNearestTagOptions(), cancellationToken);
+    }
+
     /// <summary>Releases the memory. The repository must no longer be used.</summary>
     public void Dispose()
     {
