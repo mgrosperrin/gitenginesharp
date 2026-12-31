@@ -85,8 +85,13 @@ internal sealed class HardeningSettings
             var name = items[i][(isRemoved ? 1 : 0)..];
             if (name.Length == 0)
             {
-                // Git ignores the rest.
-                break;
+                if (isRemoved)
+                {
+                    // Git ignores what follows a dash alone.
+                    break;
+                }
+
+                continue;
             }
 
             // Names can be abbreviated, and then designate several parts. An unknown one belongs to another version of Git.

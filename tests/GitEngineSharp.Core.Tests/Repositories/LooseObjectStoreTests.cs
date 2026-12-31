@@ -303,6 +303,7 @@ public sealed class LooseObjectStoreTests : IDisposable
     [InlineData("none,index", false, true, true, true, false)]
     [InlineData("index, none", false, false, false, true, false)]
     [InlineData("index, none,", false, true, true, true, false)]
+    [InlineData(",index,, loose-object", true, true, true, true, false)]
     [InlineData("-,index", false, true, true, false, false)]
     [InlineData("obj,none", true, true, false, false, false)]
     [InlineData("-pack, unknown,", false, false, false, false, false)]
