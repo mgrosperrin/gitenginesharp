@@ -122,4 +122,23 @@ public class ObjectIdTests
 
         Assert.Equal(expected, values.Select(v => new ObjectId(v)).Order().Select(id => id.ToString()));
     }
+
+    [Fact]
+    public void Chosen_ids_do_not_share_their_hash_code()
+    {
+        // Each pattern cancels out in a hash that folds or ignores some bytes.
+        foreach (var offset in new[] { 0, 8, 12, 16 })
+        {
+            var codes = new HashSet<int>();
+            for (var i = 0; i < 10_000; i++)
+            {
+                var bytes = new byte[32];
+                BitConverter.TryWriteBytes(bytes.AsSpan(offset), i);
+                BitConverter.TryWriteBytes(bytes.AsSpan(offset + 4), i);
+                codes.Add(new ObjectId(bytes).GetHashCode());
+            }
+
+            Assert.InRange(codes.Count, 9_900, 10_000);
+        }
+    }
 }

@@ -37,6 +37,34 @@ public class UnavoidableBitConditionsTests
     }
 
     [Fact]
+    public void Masks_are_those_of_the_reference_implementation()
+    {
+        // Digest of the masks that ubc_check.c gives for the same words, and of those given by its second half alone.
+        var w = new uint[80];
+        var state = 12345u;
+        var digest = 1469598103934665603ul;
+        var hits = 0;
+        for (var i = 0; i < 100_000; i++)
+        {
+            for (var t = 0; t < w.Length; t++)
+            {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                w[t] = state;
+            }
+
+            var mask = UnavoidableBitConditions.Check(w);
+            digest = (digest ^ mask) * 1099511628211ul;
+            digest = (digest ^ UnavoidableBitConditions.Refine(w, uint.MaxValue)) * 1099511628211ul;
+            hits += mask != 0 ? 1 : 0;
+        }
+
+        Assert.Equal(4788, hits);
+        Assert.Equal(0xcdac11e23013a1e5ul, digest);
+    }
+
+    [Fact]
     public void Differences_are_valid_expanded_messages()
     {
         // The expansion is linear, so the difference of two expanded blocks follows it too. This catches typing errors.

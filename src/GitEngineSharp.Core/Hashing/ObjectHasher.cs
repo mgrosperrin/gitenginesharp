@@ -50,5 +50,16 @@ internal sealed class ObjectHasher : IDisposable
         return new ObjectId(hash[.._sha256!.GetHashAndReset(hash)]);
     }
 
+    /// <summary>Forgets the data appended since the last call to <see cref="Finish"/>, for example after a read error.</summary>
+    public void Reset()
+    {
+        _sha1?.Reset();
+        if (_sha256 is not null)
+        {
+            Span<byte> ignored = stackalloc byte[ObjectId.MaxByteLength];
+            _sha256.GetHashAndReset(ignored);
+        }
+    }
+
     public void Dispose() => _sha256?.Dispose();
 }

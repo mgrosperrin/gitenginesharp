@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 
 namespace GitEngineSharp;
 
@@ -148,8 +149,15 @@ public readonly struct ObjectId : IEquatable<ObjectId>, IComparable<ObjectId>
     public override bool Equals([NotNullWhen(true)] object? obj) => obj is ObjectId other && Equals(other);
 
     /// <inheritdoc/>
-    /// <remarks>Randomized per process, so that chosen IDs cannot be used to flood a hash table.</remarks>
-    public override int GetHashCode() => HashCode.Combine(_part0, _part1);
+    /// <remarks>
+    /// IDs come from repositories and servers, which could choose them to flood a hash table.
+    /// The hash of strings is the one that .NET designed against this attack, unlike <see cref="HashCode"/>.
+    /// </remarks>
+    public override int GetHashCode()
+    {
+        ReadOnlySpan<ulong> parts = [_part0, _part1, _part2, _part3];
+        return string.GetHashCode(MemoryMarshal.Cast<ulong, char>(parts));
+    }
 
     /// <summary>Compares the bytes of two IDs, as Git does to sort them. SHA-1 IDs come before SHA-256 IDs.</summary>
     /// <param name="other">The other ID.</param>

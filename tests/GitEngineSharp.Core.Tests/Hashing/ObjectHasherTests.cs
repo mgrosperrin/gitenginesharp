@@ -109,6 +109,20 @@ public class ObjectHasherTests
         Assert.Equal("a9993e364706816aba3e25717850c26c9cd0d89d", hasher.Finish().ToString());
     }
 
+    [Theory]
+    [InlineData(GitHashAlgorithm.Sha1)]
+    [InlineData(GitHashAlgorithm.Sha256)]
+    public void Reset_forgets_previous_data(GitHashAlgorithm algorithm)
+    {
+        using var hasher = new ObjectHasher(algorithm);
+        hasher.Append(Convert.FromHexString(CollisionSamples.Shattered1));
+
+        hasher.Reset();
+        hasher.Append("abc"u8);
+
+        Assert.Equal(Hash(algorithm, "abc"u8), hasher.Finish());
+    }
+
     [Fact]
     public void Collision_samples_really_collide()
     {
