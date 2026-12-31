@@ -326,6 +326,14 @@ public sealed class DiskRepositoryTests : IDisposable
         var expected = Path.Join(_git.Root, "deep", "target.git");
         Assert.Equal(expected, _git.Git("-C", tree, "rev-parse", "--absolute-git-dir"));
         Assert.Equal(expected, Open(tree).Location.GitDirectory);
+
+        // The path in a file is relative to where the link to this file is.
+        var linkedTree = Path.Join(_git.Root, "linked", "tree");
+        Directory.CreateDirectory(linkedTree);
+        File.WriteAllText(Path.Join(_git.Root, "file"), "gitdir: ../../deep/target.git\n");
+        Directory.CreateSymbolicLink(Path.Join(linkedTree, ".git"), Path.Join(_git.Root, "file"));
+        Assert.Equal(expected, _git.Git("-C", linkedTree, "rev-parse", "--absolute-git-dir"));
+        Assert.Equal(expected, Open(linkedTree).Location.GitDirectory);
     }
 
     [Fact]

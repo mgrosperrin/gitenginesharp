@@ -33,7 +33,7 @@ internal sealed record RepositoryLocation(
         var link = FindLink(directory);
         if (FileOwner.IsOrdinaryFile(gitPath))
         {
-            var target = ReadGitFile(gitPath);
+            var target = ReadGitFile(gitPath, directory);
             return Create(target, gitPath, link, directory, target)
                 ?? throw new GitInvalidDataException($"The file '{gitPath}' leads to '{UntrustedText.Neutralize(target)}', which is not a repository.");
         }
@@ -103,7 +103,8 @@ internal sealed record RepositoryLocation(
     private static string? FindLink(string parentDirectory) =>
         Path.Join(parentDirectory, ".git") is var path && new FileInfo(path).LinkTarget is not null ? path : null;
 
-    private static string ReadGitFile(string path)
+    /// <summary>Reads a ".git" file, whose path is relative to the directory where it was found, even through a link.</summary>
+    private static string ReadGitFile(string path, string directory)
     {
         const string Prefix = "gitdir: ";
         var text = ReadPath(path);
@@ -112,7 +113,7 @@ internal sealed record RepositoryLocation(
             throw new GitInvalidDataException($"The file '{path}' does not designate a repository.");
         }
 
-        return RealPath.Resolve(text[Prefix.Length..], Path.GetDirectoryName(path));
+        return RealPath.Resolve(text[Prefix.Length..], directory);
     }
 
     /// <summary>Reads a file that contains a path, or returns null if it does not exist.</summary>
