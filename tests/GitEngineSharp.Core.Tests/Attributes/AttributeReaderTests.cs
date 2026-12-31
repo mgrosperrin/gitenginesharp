@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using GitEngineSharp.Attributes;
 using GitEngineSharp.Configuration;
 using GitEngineSharp.Tests;
@@ -7,6 +8,8 @@ namespace GitEngineSharp.Core.Tests.Attributes;
 
 public sealed class AttributeReaderTests : IDisposable
 {
+    private static readonly Regex TextBeforeStars = new(@"^([^*?\[\\\n]*[^*?\[\\\n/])\*{2,}", RegexOptions.Multiline);
+
     private readonly TestRepository _git = new();
     private readonly List<string> _warnings = [];
     private readonly HashSet<string> _files = [];
@@ -21,7 +24,7 @@ public sealed class AttributeReaderTests : IDisposable
     [InlineData("[attr]x x y\n* x\n[attr]p q\n[attr]q p r\nb p")]
     [InlineData("a/ x\n/ y\n* s=1\n!b z\n\\!c w\n  # c\n\t\ta  t\tu \r\n# b v\n[attr]- e\n[attr]é e\n* é")]
     [InlineData("\uFEFFa x\nb y\nc z\0 t\nd u")]
-    [InlineData("d/e x\n/d/e y\nd/** z\n**/e w\n**e v\nd/*e u\n/e t\ne s\nd** r\nd**/e q\n*/e p\nd/e/ o\nd\\/e n")]
+    [InlineData("d/e x\n/d/e y\nd/** z\n**/e w\nd/*e u\n/e t\ne s\nd* r\n**e q\n*/e p\nd/e/ o\nd\\/e n")]
     public void Lines_are_understood_like_Git(string content)
     {
         Write(".gitattributes", content);
@@ -70,7 +73,8 @@ public sealed class AttributeReaderTests : IDisposable
         var alphabet = "ab*?[]!-=\\/\"# \t\r\n\n\0[attr]"u8.ToArray();
         for (var round = 0; round < 12; round++)
         {
-            WriteBytes(".gitattributes", [.. Enumerable.Range(0, 600).Select(_ => alphabet[random.Next(alphabet.Length)])]);
+            var content = Encoding.ASCII.GetString([.. Enumerable.Range(0, 600).Select(_ => alphabet[random.Next(alphabet.Length)])]);
+            Write(".gitattributes", RemoveDoubtfulStars(content));
             Compare(["a", "b", "ab", "a/b", "b/a", "a/b/a", "[]", "-", "!a", "a=b", "#a", "attr"]);
         }
     }
@@ -174,8 +178,11 @@ public sealed class AttributeReaderTests : IDisposable
             content.Append('\n');
         }
 
-        return content.ToString();
+        return RemoveDoubtfulStars(content.ToString());
     }
+
+    /// <summary>Before version 2.52, Git gives "**" a special meaning after a text without wildcards, as in "a**/b".</summary>
+    private static string RemoveDoubtfulStars(string content) => TextBeforeStars.Replace(content, "$1*");
 
     private static string CreatePath(Random random)
     {

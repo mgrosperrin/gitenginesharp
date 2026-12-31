@@ -22,7 +22,7 @@ public class PathPatternTests
     [InlineData("a/*", "a/b/c", false)]
     [InlineData("a/**", "a/b/c", true)]
     [InlineData("a/**/c", "a/c", true)]
-    [InlineData("a**/c", "ab/d/c", true)]
+    [InlineData("a**/c", "ab/d/c", false)]
     [InlineData("*b\\", "ab\\", false)]
     [InlineData("A*.X", "a.x", false)]
     [InlineData("A*.X", "ab.x", true, true)]
