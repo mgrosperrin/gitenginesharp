@@ -51,6 +51,51 @@ public class GitRemoteTests
     }
 
     [Fact]
+    public async Task Branch_is_replaced_only_if_it_has_not_moved()
+    {
+        using var repository = new TestRepository();
+        await using var server = await TestServer.StartAsync(GitHttpBackend.Serve(repository));
+        using var client = TestServer.CreateClient();
+        using var remote = Connect(server, client);
+        var main = await remote.GetBranchAsync("main", Cancellation);
+        var (first, tree) = CreateVersion("1", main);
+        Assert.Equal(GitPushStatus.Updated, (await remote.ForcePushAsync(first, tree, main, Cancellation)).Status);
+        var before = await remote.GetBranchAsync("main", Cancellation);
+        var (second, secondTree) = CreateVersion("2", before);
+        await remote.PushAsync(second, secondTree, before, Cancellation);
+
+        // Someone else has pushed the second commit: the first state is no longer valid.
+        var (rewritten, rewrittenTree) = CreateVersion("3", main);
+        var moved = await remote.ForcePushAsync(rewritten, rewrittenTree, before, Cancellation);
+        Assert.Equal((GitPushStatus.ReferenceMoved, second.Id), (moved.Status, moved.TargetId));
+        moved = await remote.ForcePushAsync(first.Id, main, Cancellation);
+        Assert.Equal((GitPushStatus.ReferenceMoved, second.Id), (moved.Status, moved.TargetId));
+        Assert.Equal($"{second.Id}", repository.Git("rev-parse", "main"));
+
+        // With the right state, the history is replaced, but not with a normal push.
+        var current = await remote.GetBranchAsync("main", Cancellation);
+        await Assert.ThrowsAsync<ArgumentException>(() => remote.PushAsync(rewritten, rewrittenTree, current, Cancellation));
+        Assert.Equal(GitPushStatus.Updated, (await remote.ForcePushAsync(rewritten, rewrittenTree, current, Cancellation)).Status);
+        Assert.Equal($"{rewritten.Id}", repository.Git("rev-list", "main"));
+
+        // A commit that the server has does not need to be sent, and one that it lacks is refused.
+        current = await remote.GetBranchAsync("main", Cancellation);
+        Assert.Equal(GitPushStatus.Updated, (await remote.ForcePushAsync(second.Id, current, Cancellation)).Status);
+        Assert.Equal($"{second.Id}\n{first.Id}", repository.Git("rev-list", "main"));
+        current = await remote.GetBranchAsync("main", Cancellation);
+        var missing = ObjectId.Parse(new string('1', 40));
+        Assert.Equal(GitPushStatus.Rejected, (await remote.ForcePushAsync(missing, current, Cancellation)).Status);
+        await Assert.ThrowsAsync<ArgumentException>(() => remote.ForcePushAsync(default, current, Cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() => remote.ForcePushAsync(rewritten, secondTree, current, Cancellation));
+
+        // The server can refuse to replace a history.
+        repository.Git("config", "receive.denyNonFastForwards", "true");
+        var refused = await remote.ForcePushAsync(rewritten, rewrittenTree, current, Cancellation);
+        Assert.Equal((GitPushStatus.Rejected, "non-fast-forward"), (refused.Status, refused.Reason));
+        Assert.Equal($"{second.Id}", repository.Git("rev-parse", "main"));
+    }
+
+    [Fact]
     public async Task Only_what_changed_in_a_commit_is_sent()
     {
         using var repository = new TestRepository();
@@ -294,6 +339,9 @@ public class GitRemoteTests
 
         Assert.False(remote.IsGetBranchSupported);
         Assert.False(remote.IsPushSupported);
+        Assert.False(remote.IsForcePushSupported);
+        await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => remote.ForcePushAsync(commit, tree, main, Cancellation));
+        await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => remote.ForcePushAsync(commit.Id, main, Cancellation));
         Assert.False(remote.IsPushTagSupported);
         Assert.False(remote.IsDeleteTagSupported);
         var tag = GitTag.Create("v1", commit.Id, Identity, "m");

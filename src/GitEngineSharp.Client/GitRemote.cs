@@ -61,6 +61,12 @@ public sealed class GitRemote : IDisposable
     public bool IsPushSupported => _transportSupport.IsSupported;
 
     /// <summary>
+    /// Whether <see cref="ForcePushAsync(GitCommit, GitTreeSnapshot, GitBranchTip, CancellationToken)"/> can work with this URL. If false,
+    /// it always fails. No network access.
+    /// </summary>
+    public bool IsForcePushSupported => _transportSupport.IsSupported;
+
+    /// <summary>
     /// Whether <see cref="PushTagAsync(GitTag, CancellationToken)"/> can work with this URL. If false, it always fails. No network access.
     /// </summary>
     public bool IsPushTagSupported => _transportSupport.IsSupported;
@@ -122,9 +128,75 @@ public sealed class GitRemote : IDisposable
     {
         _transportSupport.ThrowIfUnsupported();
         Validate(commit, tree, branch);
+        if (branch.CommitId is { } last && last != commit.Id && !commit.ParentIds.Contains(last))
+        {
+            throw new ArgumentException(
+                "The last commit of the branch is not a parent of the commit: the history of the branch would be lost.", nameof(commit));
+        }
+
         return await UpdateAsync(
             branch.ReferenceName, branch.CommitId, commit.Id, [ObjectSource.FromObject(commit), .. tree.Objects], MovedReason, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sends a commit with its tree, and replaces the history of a branch with it, unless the branch has changed since it was read, like
+    /// "git push --force-with-lease". <b>Commits that only this branch had are lost.</b>
+    /// </summary>
+    /// <param name="commit">The commit. The server must already have all its parents.</param>
+    /// <param name="tree">
+    /// The tree of the commit. It is the whole content of the branch: files that it does not contain are removed.
+    /// </param>
+    /// <param name="branch">
+    /// The state of the branch, from <see cref="GetBranchAsync"/>. Read it before the history that you rewrite, not just before this call:
+    /// it is what protects the commits that someone else has pushed in the meantime.
+    /// </param>
+    /// <param name="cancellationToken">
+    /// Cancels the operation. Once everything has been sent, this gives a <see cref="GitPushOutcomeUnknownException"/>.
+    /// </param>
+    /// <returns>What the server did. If the branch has changed, it is left as it is. Many servers refuse this for some branches.</returns>
+    /// <remarks>There is no way to replace a branch whatever its state.</remarks>
+    /// <exception cref="ArgumentException">The commit does not match the tree or the branch.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">The transport is not supported.</exception>
+    /// <exception cref="GitPushOutcomeUnknownException">Everything was sent, but the result is unknown.</exception>
+    /// <exception cref="GitException">For any other type, the server refused the request, and the branch was not changed.</exception>
+    /// <exception cref="HttpRequestException">The connection failed before the end of the sending. The branch was not changed.</exception>
+    /// <exception cref="IOException">The connection was lost before the sending. The branch was not changed.</exception>
+    public Task<GitPushResult> ForcePushAsync(
+        GitCommit commit, GitTreeSnapshot tree, GitBranchTip branch, CancellationToken cancellationToken = default)
+    {
+        _transportSupport.ThrowIfUnsupported();
+        Validate(commit, tree, branch);
+        return UpdateAsync(
+            branch.ReferenceName, branch.CommitId, commit.Id, [ObjectSource.FromObject(commit), .. tree.Objects], MovedReason, cancellationToken);
+    }
+
+    /// <summary>
+    /// Makes a branch point to a commit that the server already has, unless the branch has changed since it was read, like
+    /// "git push --force-with-lease". <b>Commits that only this branch had are lost.</b>
+    /// </summary>
+    /// <param name="commitId">The commit.</param>
+    /// <param name="branch">
+    /// The state of the branch, from <see cref="GetBranchAsync"/>. Read it before you choose the commit, not just before this call: it is
+    /// what protects the commits that someone else has pushed in the meantime.
+    /// </param>
+    /// <param name="cancellationToken">
+    /// Cancels the operation. Once everything has been sent, this gives a <see cref="GitPushOutcomeUnknownException"/>.
+    /// </param>
+    /// <returns>What the server did. If the branch has changed, it is left as it is. Many servers refuse this for some branches.</returns>
+    /// <exception cref="ArgumentException">The ID is null, or uses another hash algorithm than the repository.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">The transport is not supported.</exception>
+    /// <exception cref="GitPushOutcomeUnknownException">Everything was sent, but the result is unknown.</exception>
+    /// <exception cref="GitException">For any other type, the server refused the request, and the branch was not changed.</exception>
+    /// <exception cref="HttpRequestException">The connection failed before the end of the sending. The branch was not changed.</exception>
+    /// <exception cref="IOException">The connection was lost before the sending. The branch was not changed.</exception>
+    public Task<GitPushResult> ForcePushAsync(ObjectId commitId, GitBranchTip branch, CancellationToken cancellationToken = default)
+    {
+        _transportSupport.ThrowIfUnsupported();
+        ArgumentNullException.ThrowIfNull(branch);
+        return commitId.IsNull || commitId.Algorithm != branch.HashAlgorithm
+            ? throw new ArgumentException("The ID is null or uses another hash algorithm than the repository.", nameof(commitId))
+            : UpdateAsync(branch.ReferenceName, branch.CommitId, commitId, [], MovedReason, cancellationToken);
     }
 
     /// <summary>Creates a lightweight tag on the server: a name for a commit that the server already has.</summary>
@@ -420,12 +492,6 @@ public sealed class GitRemote : IDisposable
         if (commit.TreeId != tree.Id)
         {
             throw new ArgumentException("This is not the tree of the commit.", nameof(tree));
-        }
-
-        if (branch.CommitId is { } last && last != commit.Id && !commit.ParentIds.Contains(last))
-        {
-            throw new ArgumentException(
-                "The last commit of the branch is not a parent of the commit: the history of the branch would be lost.", nameof(commit));
         }
     }
 

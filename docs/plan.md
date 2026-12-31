@@ -182,7 +182,7 @@ The [README](../README.md#what-works-today) shows it in full.
 
 - The tree is the whole content of the branch: files that it does not contain are removed. `GitTreeBuilder.FromCommit` starts from the tree of an existing commit, in order to change some files. Only new objects are then sent, and `GitTreeSnapshot.IsUnchanged` tells that a commit would change nothing. `Clear` allows supplying a complete set of files with the same benefits.
 - `GitRemote.GetBranchAsync` gives the expected state of the branch, or its absence. If it has changed when `PushAsync` runs, the result says so and nothing is overwritten.
-- The last commit of the branch must be a parent of the new one. Replacing history comes later, with the protected force push.
+- The last commit of the branch must be a parent of the new one. `ForcePushAsync` replaces the history instead, always tied to the state that was read. There is no unconditional force push.
 - A server rejection is a **result** (`Rejected`, with the reason). A network failure or an invalid response is an **exception**.
 - If the connection drops after sending, the state is unknown. The library reports it with `GitPushOutcomeUnknownException` and does not resend on its own.
 - Secrets that a server sends back are removed from messages and exceptions.
