@@ -11,7 +11,12 @@ public sealed record GitConflictMarkers
     private static readonly SearchValues<char> _forbiddenInLabels = SearchValues.Create("\0\r\n");
 
     /// <summary>What is written for a conflict.</summary>
-    public GitConflictStyle Style { get; init; }
+    /// <exception cref="ArgumentOutOfRangeException">The style is unknown.</exception>
+    public GitConflictStyle Style
+    {
+        get;
+        init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "The style is unknown.");
+    }
 
     /// <summary>What follows the marker of our version, usually "HEAD" or the name of a branch.</summary>
     /// <exception cref="ArgumentException">The label contains a line break or a NUL.</exception>

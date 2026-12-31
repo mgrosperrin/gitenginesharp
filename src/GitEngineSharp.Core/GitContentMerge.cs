@@ -45,7 +45,10 @@ public sealed class GitContentMerge
     /// </param>
     /// <param name="cancellationToken">Stops the merge.</param>
     /// <returns>The merge. The contents must not change as long as it is used.</returns>
-    /// <remarks>A content is binary in the same cases as with <see cref="GitTextDiff.IsBinary"/>.</remarks>
+    /// <remarks>
+    /// A content is binary in the same cases as with <see cref="GitTextDiff.IsBinary"/>. If the last line of a content has no line feed and
+    /// whitespace is ignored, Git can join it to the next one. This method never does.
+    /// </remarks>
     /// <exception cref="ArgumentException">Blank lines would be ignored.</exception>
     public static GitContentMerge Merge(
         ReadOnlyMemory<byte> baseContent,

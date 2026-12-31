@@ -9,6 +9,19 @@ public class GitContentMergeTests
     private static CancellationToken CancellationToken => TestContext.Current.CancellationToken;
 
     [Fact]
+    public void Unknown_style_is_refused() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => new GitConflictMarkers { Style = (GitConflictStyle)99 });
+
+    [Fact]
+    public void Lines_are_never_joined_if_whitespace_is_ignored()
+    {
+        var merge = GitContentMerge.Merge("p\nq\nr"u8.ToArray(), "q\nr"u8.ToArray(), "q\nr\nz"u8.ToArray(), GitWhitespaceOptions.IgnoreAmount, TestContext.Current.CancellationToken);
+        var output = new ArrayBufferWriter<byte>();
+        merge.WriteMerged(output, TestContext.Current.CancellationToken);
+        Assert.Equal("q\nr\nz"u8, output.WrittenSpan);
+    }
+
+    [Fact]
     public void Changes_of_both_sides_are_combined()
     {
         var merge = Merge("1\n2\n3\n4\n5\n", "1\nA\n3\n4\n5\n", "1\n2\n3\nB\n5\n");
