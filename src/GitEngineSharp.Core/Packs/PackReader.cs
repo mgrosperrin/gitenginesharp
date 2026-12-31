@@ -36,6 +36,24 @@ internal sealed class PackReader(
         }
     }
 
+    /// <summary>The type of an object, without rebuilding it.</summary>
+    /// <exception cref="GitInvalidDataException">The pack is corrupted.</exception>
+    public GitObjectType ReadType(long offset)
+    {
+        for (var depth = 0; depth <= PackLimits.MaxDepth; depth++)
+        {
+            var (header, _) = ReadHeader(storage, offset, algorithm);
+            if (!header.IsDelta)
+            {
+                return (GitObjectType)header.Kind;
+            }
+
+            offset = GetBase(offset, header);
+        }
+
+        throw CreateTooDeep();
+    }
+
     public void Dispose()
     {
         while (_inflaters.TryTake(out var inflater))
@@ -57,13 +75,11 @@ internal sealed class PackReader(
                     // This also stops cycles, which deltas by ID can form.
                     if (deltas.Count == PackLimits.MaxDepth)
                     {
-                        throw new GitInvalidDataException("The pack contains a chain of deltas that is too long.");
+                        throw CreateTooDeep();
                     }
 
                     deltas.Push((offset, dataOffset, header.Length));
-                    offset = header.Kind == PackEntryKind.OffsetDelta
-                        ? GetBaseOffset(offset, header.BaseDistance)
-                        : find(header.BaseId) ?? throw new GitInvalidDataException($"The base {header.BaseId} of a delta is not in the pack.");
+                    offset = GetBase(offset, header);
                     continue;
                 }
 
@@ -97,4 +113,10 @@ internal sealed class PackReader(
         distance > 0 && distance < offset
             ? offset - distance
             : throw new GitInvalidDataException("The base of a delta is outside of the pack.");
+
+    private static GitInvalidDataException CreateTooDeep() => new("The pack contains a chain of deltas that is too long.");
+
+    private long GetBase(long offset, PackEntryHeader header) => header.Kind == PackEntryKind.OffsetDelta
+        ? GetBaseOffset(offset, header.BaseDistance)
+        : find(header.BaseId) ?? throw new GitInvalidDataException($"The base {header.BaseId} of a delta is not in the pack.");
 }

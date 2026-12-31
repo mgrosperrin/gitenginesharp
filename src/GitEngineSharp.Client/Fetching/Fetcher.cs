@@ -19,7 +19,7 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
     private const int MaxHaveCount = 16 * 1024;
     private const int MaxUselessHaveCount = 256;
 
-    private readonly MemoryObjectStore _objects = repository.Objects;
+    private readonly MemoryObjectStore _objects = (MemoryObjectStore)repository.Objects;
     private readonly GitPath _remotePrefix = $"refs/remotes/{options.RemoteName}/";
     private readonly PackLimits _limits = PackLimits.Default with { MaxPackLength = options.MaxPackLength };
     private int _receivedCount;
@@ -163,7 +163,7 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
         IReadOnlyCollection<RemoteReference> tips,
         List<RemoteReference> tags,
         FetchResponse response,
-        MemoryPack pack,
+        ReceivedPack pack,
         bool acceptsLimits,
         CancellationToken cancellationToken)
     {

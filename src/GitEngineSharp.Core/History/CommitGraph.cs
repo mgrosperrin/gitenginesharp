@@ -4,14 +4,14 @@ using GitEngineSharp.Repositories;
 namespace GitEngineSharp.History;
 
 /// <summary>Reads what a walk needs from commits, each of them once. For a single operation.</summary>
-internal sealed class CommitGraph(MemoryObjectStore store)
+internal sealed class CommitGraph(IObjectStore store)
 {
     private readonly Dictionary<ObjectId, CommitNode> _nodes = [];
 
     // The limits could change during the operation.
     private readonly IReadOnlySet<ObjectId> _shallow = store.Shallow;
 
-    public MemoryObjectStore Store { get; } = store;
+    public IObjectStore Store { get; } = store;
 
     /// <summary>Finds the commit that an ID designates, possibly through annotated tags.</summary>
     /// <exception cref="GitException">There is no such commit.</exception>

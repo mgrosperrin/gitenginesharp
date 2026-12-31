@@ -13,7 +13,12 @@ namespace GitEngineSharp;
 /// </remarks>
 public sealed class GitRepository : IDisposable
 {
-    internal GitRepository(GitHashAlgorithm algorithm) => Objects = new MemoryObjectStore(algorithm);
+    internal GitRepository(GitHashAlgorithm algorithm)
+        : this(new MemoryObjectStore(algorithm))
+    {
+    }
+
+    internal GitRepository(IObjectStore objects) => Objects = objects;
 
     /// <summary>The hash algorithm of all the IDs of the repository.</summary>
     public GitHashAlgorithm HashAlgorithm => Objects.Algorithm;
@@ -30,7 +35,7 @@ public sealed class GitRepository : IDisposable
     /// <summary>The commits after which the history is truncated, in no particular order.</summary>
     public IReadOnlyCollection<ObjectId> ShallowCommitIds => Objects.Shallow;
 
-    internal MemoryObjectStore Objects { get; }
+    internal IObjectStore Objects { get; }
 
     internal MemoryReferenceStore References { get; } = new();
 
