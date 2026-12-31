@@ -180,6 +180,7 @@ Objects and references are read through two abstractions, each with an in-memory
 
 The [README](../README.md#what-works-today) shows it in full.
 
+- The tree is the whole content of the branch: files that it does not contain are removed. Step 2.8 allows changing a few files.
 - `GitRemote.GetBranchAsync` gives the expected state of the branch, or its absence. If it has changed when `PushAsync` runs, the result says so and nothing is overwritten.
 - The last commit of the branch must be a parent of the new one. Replacing history comes later, with the protected force push.
 - A server rejection is a **result** (`Rejected`, with the reason). A network failure or an invalid response is an **exception**.

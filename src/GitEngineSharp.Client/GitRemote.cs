@@ -14,6 +14,7 @@ namespace GitEngineSharp;
 public sealed class GitRemote : IDisposable
 {
     private const string BranchPrefix = "refs/heads/";
+    private const string MovedReason = "The branch has changed since it was read.";
 
     private readonly OperationSupport _transportSupport;
     private readonly IGitTransport? _transport;
@@ -25,13 +26,16 @@ public sealed class GitRemote : IDisposable
     /// but every operation then fails: see <see cref="IsPushSupported"/>.
     /// </param>
     /// <param name="credentials">What to send to this server, and to no other, or null to stay anonymous.</param>
+    /// <param name="options">
+    /// What to do with features that are not supported, or null to fail. No operation depends on them yet.
+    /// </param>
     /// <param name="httpOptions">How to reach the server, or null for the default behavior.</param>
     /// <exception cref="ArgumentException">The URL is invalid, contains credentials or is not encrypted.</exception>
-    public GitRemote(string url, GitCredentials? credentials = null, GitHttpOptions? httpOptions = null)
+    public GitRemote(string url, GitCredentials? credentials = null, GitRepositoryOptions? options = null, GitHttpOptions? httpOptions = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(url);
         _credentials = credentials;
-        _transportSupport = new OperationSupport(new GitRepositoryOptions());
+        _transportSupport = new OperationSupport(options ?? new GitRepositoryOptions());
         RemoteUrl.CheckTransport(url, _transportSupport);
         if (_transportSupport.IsSupported)
         {
@@ -68,9 +72,8 @@ public sealed class GitRemote : IDisposable
     {
         _transportSupport.ThrowIfUnsupported();
         var name = GetReferenceName(branchName);
-        await using var connection = await _transport!.ConnectAsync(GitService.ReceivePack, cancellationToken).ConfigureAwait(false);
-        var server = await ReadAdvertisementAsync(connection, cancellationToken).ConfigureAwait(false);
-        return new GitBranchTip(branchName, name, GetCurrentId(server, name), server.Algorithm);
+        var (id, algorithm) = await ReadReferenceAsync(name, cancellationToken).ConfigureAwait(false);
+        return new GitBranchTip(branchName, name, id, algorithm);
     }
 
     /// <summary>Sends a commit with its tree, and makes a branch point to it, unless the branch has changed since it was read.</summary>
@@ -78,7 +81,9 @@ public sealed class GitRemote : IDisposable
     /// The commit. If the branch exists, its last commit must be a parent, so that nothing is lost.
     /// The server must already have all the parents.
     /// </param>
-    /// <param name="tree">The tree of the commit.</param>
+    /// <param name="tree">
+    /// The tree of the commit. It is the whole content of the branch: files that it does not contain are removed.
+    /// </param>
     /// <param name="branch">The state of the branch, from <see cref="GetBranchAsync"/>. The branch is created if it did not exist.</param>
     /// <param name="cancellationToken">
     /// Cancels the operation. Once everything has been sent, this gives a <see cref="GitPushOutcomeUnknownException"/>.
@@ -89,9 +94,14 @@ public sealed class GitRemote : IDisposable
     /// </remarks>
     /// <exception cref="ArgumentException">The commit does not match the tree or the branch.</exception>
     /// <exception cref="GitFeatureNotSupportedException">The transport is not supported.</exception>
-    /// <exception cref="GitPushOutcomeUnknownException">Everything was sent, but the result is unknown.</exception>
-    /// <exception cref="GitException">The server refused the request or gave an invalid answer. The branch was not changed.</exception>
+    /// <exception cref="GitPushOutcomeUnknownException">
+    /// Everything was sent, but the result is unknown. This is also a <see cref="GitException"/>: catch it first.
+    /// </exception>
+    /// <exception cref="GitException">
+    /// For any other type, the server refused the request or gave an invalid answer, and the branch was not changed.
+    /// </exception>
     /// <exception cref="HttpRequestException">The connection failed before the end of the sending. The branch was not changed.</exception>
+    /// <exception cref="IOException">The connection was lost before the sending. The branch was not changed.</exception>
     public async Task<GitPushResult> PushAsync(
         GitCommit commit, GitTreeSnapshot tree, GitBranchTip branch, CancellationToken cancellationToken = default)
     {
@@ -107,26 +117,59 @@ public sealed class GitRemote : IDisposable
 
         if (current != branch.CommitId)
         {
-            return new GitPushResult(GitPushStatus.BranchMoved, current, "The branch has changed since it was read.");
+            return new GitPushResult(GitPushStatus.BranchMoved, current, MovedReason);
         }
 
         var command = new PushCommand(branch.ReferenceName, current ?? ObjectId.Null(server.Algorithm), commit.Id);
         var request = PushRequest.Create(server, [command], [ObjectSource.FromObject(commit), .. tree.Objects]);
         var messages = new ServerMessages();
+        GitPushResult result;
         try
         {
             var response = await connection.ExchangeAsync(request.WriteAsync, cancellationToken).ConfigureAwait(false);
             var report = await PushReport.ReadAsync(response, request, messages, cancellationToken).ConfigureAwait(false);
-            return CreateResult(report, command, messages);
+            result = CreateResult(report, command, messages);
         }
         catch (Exception e) when (request.MayBeApplied && !IsRefusal(e))
         {
             throw new GitPushOutcomeUnknownException(_credentials?.IsShownBy(e) == true ? _credentials.Redact(e) : e);
         }
+
+        return result.Status == GitPushStatus.Rejected
+            ? await ExplainRejectionAsync(result, commit, branch, cancellationToken).ConfigureAwait(false)
+            : result;
     }
 
     /// <summary>Closes the connections, except those of an <see cref="HttpClient"/> supplied by the application.</summary>
     public void Dispose() => (_transport as IDisposable)?.Dispose();
+
+    /// <summary>
+    /// Finds out whether the push was refused because someone else changed the branch at the same moment. The reason that
+    /// the server gives does not tell: its text varies.
+    /// </summary>
+    private async ValueTask<GitPushResult> ExplainRejectionAsync(
+        GitPushResult result, GitCommit commit, GitBranchTip branch, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (current, _) = await ReadReferenceAsync(branch.ReferenceName, cancellationToken).ConfigureAwait(false);
+            return current == branch.CommitId ? result
+                : current == commit.Id ? new GitPushResult(GitPushStatus.AlreadyUpToDate, current, null, result.ServerMessages)
+                : new GitPushResult(GitPushStatus.BranchMoved, current, $"{MovedReason} The server says: {result.Reason}", result.ServerMessages);
+        }
+        catch (Exception e) when (e is GitException or HttpRequestException or IOException or OperationCanceledException)
+        {
+            // The refusal is certain. Only its explanation is missing.
+            return result;
+        }
+    }
+
+    private async ValueTask<(ObjectId? Id, GitHashAlgorithm Algorithm)> ReadReferenceAsync(GitPath name, CancellationToken cancellationToken)
+    {
+        await using var connection = await _transport!.ConnectAsync(GitService.ReceivePack, cancellationToken).ConfigureAwait(false);
+        var server = await ReadAdvertisementAsync(connection, cancellationToken).ConfigureAwait(false);
+        return (GetCurrentId(server, name), server.Algorithm);
+    }
 
     private async ValueTask<ReferenceAdvertisement> ReadAdvertisementAsync(IGitConnection connection, CancellationToken cancellationToken)
     {

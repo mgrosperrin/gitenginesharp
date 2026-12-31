@@ -19,7 +19,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Push of a new commit to a server over HTTPS, without a local repository | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
 
-This publishes files to a branch without writing anything to disk:
+This publishes a complete set of files to a branch without writing anything to disk. **Files of the branch that are not in the set are removed**, so use a branch that your application owns:
 
 ```csharp
 using GitEngineSharp;
@@ -43,8 +43,8 @@ if (result.Status is not (GitPushStatus.Updated or GitPushStatus.AlreadyUpToDate
 }
 ```
 
-- The branch is never overwritten: if it changed after `GetBranchAsync`, the status is `BranchMoved` and nothing is sent.
-- A refusal by the server is a result, with its reason. If everything was sent but the answer was lost, `GitPushOutcomeUnknownException` says so. Calling `PushAsync` again with the same arguments is then safe.
+- Commits of someone else are never overwritten: if the branch changed after `GetBranchAsync`, it is left as it is and the status is `BranchMoved`.
+- A refusal by the server is a result, with its reason. If everything was sent but the answer was lost, `GitPushOutcomeUnknownException` says so: look for the commit in the history before you publish again.
 - Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet.
 - Credentials are sent only to the server of the URL, and are removed from error messages.
 
@@ -52,7 +52,7 @@ if (result.Status is not (GitPushStatus.Updated or GitPushStatus.AlreadyUpToDate
 
 Nothing is skipped silently. An operation that needs something this library does not support, such as an SSH remote, Git LFS or a hook, throws `GitFeatureNotSupportedException` before changing anything. A property next to each such operation tells in advance whether it can run.
 
-Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. The operations concerned by these options are still to come. For a remote, see `GitRemote.IsPushSupported`.
+Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. The operations concerned by these options are still to come, and files pushed with `GitRemote` are not checked for Git LFS yet. For a remote, see `GitRemote.IsPushSupported`.
 
 ## Third-party software
 

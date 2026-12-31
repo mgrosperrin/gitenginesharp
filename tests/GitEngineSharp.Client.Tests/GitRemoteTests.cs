@@ -72,6 +72,40 @@ public class GitRemoteTests
     }
 
     [Fact]
+    public async Task Simultaneous_pushes_are_told_apart_from_a_refusal()
+    {
+        using var repository = new TestRepository();
+        var official = GitHttpBackend.Serve(repository);
+        Func<Task>? beforePush = null;
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            if (context.Request.Method == "POST" && Interlocked.Exchange(ref beforePush, null) is { } action)
+            {
+                await action();
+            }
+
+            await official(context);
+        });
+        using var client = TestServer.CreateClient();
+        using var remote = Connect(server, client);
+        var before = await remote.GetBranchAsync("main", Cancellation);
+        var (mine, mineTree) = CreateVersion("mine", before);
+        var (theirs, theirsTree) = CreateVersion("theirs", before);
+
+        // Someone else pushes after the branch was checked, but before the server receives this push.
+        beforePush = () => remote.PushAsync(theirs, theirsTree, before, Cancellation);
+        var moved = await remote.PushAsync(mine, mineTree, before, Cancellation);
+        var other = await remote.GetBranchAsync("other", Cancellation);
+        beforePush = () => remote.PushAsync(mine, mineTree, other, Cancellation);
+        var same = await remote.PushAsync(mine, mineTree, other, Cancellation);
+
+        Assert.Equal((GitPushStatus.BranchMoved, theirs.Id), (moved.Status, moved.CommitId));
+        Assert.Contains("The server says: ", moved.Reason, StringComparison.Ordinal);
+        Assert.Equal((GitPushStatus.AlreadyUpToDate, mine.Id, null), (same.Status, same.CommitId, same.Reason));
+        Assert.Equal(theirs.Id.ToString(), repository.Git("rev-parse", "main"));
+    }
+
+    [Fact]
     public async Task Refusal_by_a_hook_is_a_result()
     {
         using var repository = new TestRepository();
@@ -310,7 +344,7 @@ public class GitRemoteTests
             },
             Cancellation);
         using var remote = new GitRemote(
-            $"http://{listener.LocalEndpoint}/repo", GitCredentials.Basic("user", Secret), new GitHttpOptions { AllowUnencryptedHttp = true });
+            $"http://{listener.LocalEndpoint}/repo", GitCredentials.Basic("user", Secret), httpOptions: new GitHttpOptions { AllowUnencryptedHttp = true });
 
         var error = await Assert.ThrowsAnyAsync<IOException>(() => remote.GetBranchAsync("main", Cancellation));
 
@@ -319,7 +353,7 @@ public class GitRemoteTests
     }
 
     private static GitRemote Connect(TestServer server, HttpClient client) =>
-        new(new Uri(server.Uri, "repo").AbsoluteUri, GitCredentials.Basic("user", Secret), new GitHttpOptions { HttpClient = client });
+        new(new Uri(server.Uri, "repo").AbsoluteUri, GitCredentials.Basic("user", Secret), httpOptions: new GitHttpOptions { HttpClient = client });
 
     private static (GitCommit Commit, GitTreeSnapshot Tree) CreateVersion(string content, GitBranchTip branch) =>
         CreateVersion(Encoding.UTF8.GetBytes(content), branch);
