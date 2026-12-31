@@ -1,5 +1,6 @@
 using GitEngineSharp.Configuration;
 using GitEngineSharp.References;
+using GitEngineSharp.Remotes;
 
 namespace GitEngineSharp.Fetching;
 
@@ -14,6 +15,7 @@ internal sealed class FetchSettings
     {
         Validate(options, remoteName);
         RemoteName = remoteName;
+        LogName = remoteName;
         Branches = options.Branches?.Distinct().ToList();
         Depth = options.Depth;
         MaxPackLength = options.MaxPackLength;
@@ -24,6 +26,9 @@ internal sealed class FetchSettings
 
     /// <summary>The name of the server in the repository.</summary>
     public string RemoteName { get; }
+
+    /// <summary>What designates the server in the logs of the references: its name, or its URL if it has none.</summary>
+    public string LogName { get; private init; }
 
     /// <summary>The short names of the branches, or null for those of the <see cref="Rules"/>.</summary>
     public IReadOnlyList<string>? Branches { get; }
@@ -66,16 +71,38 @@ internal sealed class FetchSettings
 
     /// <summary>Settings for a repository. As Git, uses what its configuration says about the server.</summary>
     /// <param name="options">The options, which prevail over the configuration.</param>
-    /// <param name="remoteName">The name of the server if the options do not give it, or null for the default one.</param>
+    /// <param name="remoteName">
+    /// The name of the server if the options do not give it, or null if it is only known by its URL. As with "git fetch" and a URL, even that
+    /// of a server of the configuration, a repository on the disk then stores no branch.
+    /// </param>
+    /// <param name="url">The URL of the server, without credentials.</param>
     /// <param name="repository">The repository.</param>
     /// <exception cref="ArgumentException">An option is invalid.</exception>
     /// <exception cref="GitException">The configuration is invalid.</exception>
-    public static FetchSettings Read(GitFetchOptions options, string? remoteName, GitRepository repository)
+    public static FetchSettings Read(GitFetchOptions options, string? remoteName, string url, GitRepository repository)
     {
         var name = options.RemoteName ?? remoteName ?? DefaultRemoteName;
         if (repository.Configuration is not { } configuration)
         {
             return new FetchSettings(options, name);
+        }
+
+        var merged = RemoteNames.GetCurrentBranchSection(repository);
+        var mergedNames = merged is null
+            ? []
+            : configuration.GetAll($"{merged}.merge").Where(e => !string.IsNullOrEmpty(e.Value)).Select(e => new GitPath(e.Value!)).ToList();
+        var mergedServer = merged is null ? null : configuration.GetString($"{merged}.remote");
+        if ((options.RemoteName ?? remoteName) is null)
+        {
+            return new FetchSettings(options, name)
+            {
+                LogName = url,
+                Rules = [],
+                Tags = options.Tags == GitTagFetchMode.All ? GitTagFetchMode.All : GitTagFetchMode.None,
+                Prune = false,
+                MergedNames = mergedNames.Count == 0 ? null : mergedNames,
+                IsMergedServer = mergedServer == url,
+            };
         }
 
         var tags = options.Tags ?? configuration.GetString($"remote.{name}.tagopt") switch
@@ -98,29 +125,37 @@ internal sealed class FetchSettings
             rules.Add(AllTags);
         }
 
-        string? merged = null;
-        if (repository.FindReference("HEAD")?.SymbolicTarget is { } head && head.Bytes.StartsWith("refs/heads/"u8))
-        {
-            merged = head.ToString()["refs/heads/".Length..];
-        }
-
-        var mergedNames = merged is null
-            ? []
-            : configuration.GetAll($"branch.{merged}.merge").Where(e => !string.IsNullOrEmpty(e.Value)).Select(e => new GitPath(e.Value!)).ToList();
         return new FetchSettings(options, name)
         {
             Rules = rules,
             Tags = tags,
             Prune = prune,
             MergedNames = mergedNames.Count == 0 ? null : mergedNames,
-            IsMergedServer = merged is not null && configuration.GetString($"branch.{merged}.remote") == name,
+            IsMergedServer = mergedServer == name,
         };
     }
 
-    /// <summary>The local name of a reference of the server, or null if it is not stored.</summary>
-    public GitPath? GetDestination(GitPath name) => Rules.Any(r => r.IsNegative && r.Matches(name))
-        ? null
-        : Rules.Where(r => !r.IsNegative).Select(r => r.GetDestination(name)).FirstOrDefault(d => d is not null);
+    /// <summary>The local name of a reference of the server, or null if a fetch does not store it.</summary>
+    /// <param name="repository">The repository.</param>
+    /// <param name="remoteName">The name of the server.</param>
+    /// <param name="name">The full name on the server.</param>
+    /// <exception cref="ArgumentException">The name of the server is invalid.</exception>
+    /// <exception cref="GitException">The configuration is invalid.</exception>
+    public static GitPath? GetDestination(GitRepository repository, string remoteName, GitPath name)
+    {
+        Validate(new GitFetchOptions(), remoteName);
+        var texts = repository.Configuration?.GetAll($"remote.{remoteName}.fetch").Select(e => e.Value ?? "").ToList() ?? [];
+        if (texts.Count == 0 && repository.Configuration?.GetAll($"remote.{remoteName}.url") is not { Count: > 0 })
+        {
+            texts.Add($"+refs/heads/*:refs/remotes/{remoteName}/*");
+        }
+
+        // A rule that designates an object by its ID says nothing about a branch.
+        var rules = texts.Where(t => !Refspec.DesignatesObject(t)).Select(Refspec.Parse).ToList();
+        return rules.Exists(r => r.IsNegative && r.Matches(name))
+            ? null
+            : rules.Where(r => !r.IsNegative).Select(r => r.GetDestination(name)).FirstOrDefault(d => d is not null);
+    }
 
     /// <summary>The start of the names of the references to ask for.</summary>
     public IEnumerable<GitPath> GetPrefixes()

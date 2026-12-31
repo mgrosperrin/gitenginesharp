@@ -54,25 +54,90 @@ internal static class RepositoryCreator
             throw new GitException($"The directory '{gitDirectory}' is not empty.");
         }
 
-        Directory.CreateDirectory(gitDirectory);
+        // Everything is prepared elsewhere. If another program creates the same repository in the meantime, its files are not touched.
+        var temporary = Path.Join(exists ? gitDirectory : Directory.CreateDirectory(Path.GetDirectoryName(gitDirectory)!).FullName, $".git-{Guid.NewGuid():N}");
         try
         {
-            Fill(gitDirectory, isBare, hash, template, permissions);
-            permissions?.Apply(gitDirectory);
+            Directory.CreateDirectory(temporary);
+            Fill(temporary, isBare, hash, template, permissions);
+            permissions?.Apply(temporary);
 
             // On Windows, Git does not use symbolic links unless the user asks for them.
-            if ((OperatingSystem.IsWindows() && configuration.GetBoolean("core.symlinks") != true) || !HasLinks(gitDirectory))
+            if ((OperatingSystem.IsWindows() && configuration.GetBoolean("core.symlinks") != true) || !HasLinks(temporary))
             {
-                new GitConfiguration(new ConfigurationSources { CommonDirectory = gitDirectory, GitDirectory = gitDirectory }).Set("core.symlinks", "false");
+                new GitConfiguration(new ConfigurationSources { CommonDirectory = temporary, GitDirectory = temporary }).Set("core.symlinks", "false");
             }
 
-            // The last file: without it, this is not a repository.
-            WriteFile(Path.Join(gitDirectory, "HEAD"), $"ref: {head}\n", permissions);
+            WriteFile(Path.Join(temporary, "HEAD"), $"ref: {head}\n", permissions);
+            if (exists)
+            {
+                MoveContent(temporary, gitDirectory);
+                permissions?.Apply(gitDirectory);
+            }
+            else
+            {
+                Move(temporary, gitDirectory);
+            }
         }
-        catch when (!exists)
+        finally
         {
-            Directory.Delete(gitDirectory, recursive: true);
+            if (Directory.Exists(temporary))
+            {
+                Directory.Delete(temporary, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>Fills a directory that was empty. If it no longer is, it is left as it is.</summary>
+    private static void MoveContent(string source, string target)
+    {
+        // First a directory with a content, that the system never replaces. Last, the file without which this is not a repository.
+        var names = Directory.EnumerateFileSystemEntries(source).Select(e => Path.GetFileName(e)!)
+            .OrderBy(n => n switch { "objects" => 0, "HEAD" => 2, _ => 1 }).ToList();
+        var moved = new List<string>();
+        try
+        {
+            foreach (var name in names)
+            {
+                Move(Path.Join(source, name), Path.Join(target, name));
+                moved.Add(name);
+                if (moved.Count == 1 && Directory.EnumerateFileSystemEntries(target).Count() != 2)
+                {
+                    throw new GitException($"The directory '{target}' is not empty.");
+                }
+            }
+        }
+        catch
+        {
+            foreach (var name in moved)
+            {
+                Move(Path.Join(target, name), Path.Join(source, name));
+            }
+
             throw;
+        }
+    }
+
+    /// <exception cref="GitException">The target exists, or cannot be written.</exception>
+    private static void Move(string source, string target)
+    {
+        try
+        {
+            FileRetry.Run(() =>
+            {
+                if (Directory.Exists(source))
+                {
+                    Directory.Move(source, target);
+                }
+                else
+                {
+                    File.Move(source, target);
+                }
+            });
+        }
+        catch (IOException e) when (Path.Exists(source))
+        {
+            throw new GitException($"'{target}' cannot be created. Another program has perhaps just created it.", e);
         }
     }
 

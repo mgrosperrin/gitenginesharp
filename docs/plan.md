@@ -204,6 +204,8 @@ The [README](../README.md#what-works-today) shows it in full.
 
 - `GitRepository.Open`, `Find` and `Create` are synchronous: they only read or write local files. `GitRemote.CloneAsync` with a path creates a repository, and deletes what it created if it fails.
 - `GitRemote.Open` finds the server in the configuration of a repository. A URL that cannot be used is only an error for fetches and pushes.
+- With a URL only, the configuration of the remotes is not used and no tracking reference changes, even if a remote has the same URL: this is what Git does. A name in the options designates a remote.
+- `url.*.insteadOf` applies to the URLs of the configuration. If it would replace a URL given by the application, a clone to the disk, a fetch or a push fails, since the credentials are for that URL.
 - Each URL has its own credentials. Those of the application are used for the push URL only if its scheme, host and port are those of the fetch URL.
 - `http.sslVerify=false` is never applied, since it would only weaken security. `http.sslCAInfo` is ignored at the system level, where the installer of Git for Windows sets it to its own copy of the public authorities.
 - After a push, a tracking reference that could not be changed is reported in `GitPushResult.TrackingFailure`: the push itself has succeeded.

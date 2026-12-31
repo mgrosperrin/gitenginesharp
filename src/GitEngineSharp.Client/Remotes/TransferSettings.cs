@@ -9,11 +9,11 @@ internal static class TransferSettings
 {
     /// <summary>Records what prevents a fetch.</summary>
     /// <param name="repository">The repository.</param>
-    /// <param name="remoteName">The name of the server.</param>
+    /// <param name="remoteName">The name of the server, or null if it is only known by its URL.</param>
     /// <param name="endpoint">How to reach the server.</param>
     /// <param name="support">The operation.</param>
     /// <exception cref="GitException">The configuration is invalid.</exception>
-    public static void CheckFetch(DiskRepository repository, string remoteName, RemoteEndpoint endpoint, OperationSupport support)
+    public static void CheckFetch(DiskRepository repository, string? remoteName, RemoteEndpoint endpoint, OperationSupport support)
     {
         var configuration = repository.Configuration;
         if (repository.Format.PartialCloneRemote is not null)
@@ -21,14 +21,25 @@ internal static class TransferSettings
             support.Require(GitFeature.PartialClone, "the configuration 'extensions.partialClone'");
         }
 
-        if (configuration.GetBoolean($"remote.{remoteName}.promisor") == true)
+        if (remoteName is not null)
         {
-            Require(support, GitFeature.PartialClone, $"remote.{remoteName}.promisor");
+            if (configuration.GetBoolean($"remote.{remoteName}.promisor") == true)
+            {
+                Require(support, GitFeature.PartialClone, $"remote.{remoteName}.promisor");
+            }
+
+            RequireIfSet(configuration, $"remote.{remoteName}.partialclonefilter", GitFeature.PartialClone, support);
+            RequireIfSet(configuration, $"remote.{remoteName}.serveroption", GitFeature.TransferSetting, support);
+            RequireIfSet(configuration, $"remote.{remoteName}.vcs", GitFeature.RemoteHelper, support);
+            foreach (var rule in configuration.GetAll($"remote.{remoteName}.fetch").Where(e => Refspec.DesignatesObject(e.Value ?? "")))
+            {
+                support.Require(
+                    GitFeature.TransferSetting,
+                    $"the rule '{UntrustedText.Neutralize(rule.Value!)}', which designates an object by its ID",
+                    "Use the name of a reference.");
+            }
         }
 
-        RequireIfSet(configuration, $"remote.{remoteName}.partialclonefilter", GitFeature.PartialClone, support);
-        RequireIfSet(configuration, $"remote.{remoteName}.serveroption", GitFeature.TransferSetting, support);
-        RequireIfSet(configuration, $"remote.{remoteName}.vcs", GitFeature.RemoteHelper, support);
         foreach (var key in new[] { "fetch.fsckObjects", "transfer.fsckObjects" })
         {
             if (configuration.GetBoolean(key) is { } isChecked)
@@ -49,18 +60,17 @@ internal static class TransferSettings
 
     /// <summary>Records what prevents a push.</summary>
     /// <inheritdoc cref="CheckFetch"/>
-    public static void CheckPush(DiskRepository repository, string remoteName, RemoteEndpoint endpoint, OperationSupport support)
+    public static void CheckPush(DiskRepository repository, string? remoteName, RemoteEndpoint endpoint, OperationSupport support)
     {
         var configuration = repository.Configuration;
-        RequireIfSet(configuration, $"remote.{remoteName}.vcs", GitFeature.RemoteHelper, support);
-        RequireIfSet(configuration, "push.pushOption", GitFeature.TransferSetting, support);
-        foreach (var key in new[] { $"remote.{remoteName}.mirror", "push.followTags" })
+        if (remoteName is not null)
         {
-            if (configuration.GetBoolean(key) == true)
-            {
-                Require(support, GitFeature.TransferSetting, key);
-            }
+            RequireIfSet(configuration, $"remote.{remoteName}.vcs", GitFeature.RemoteHelper, support);
+            RequireIfTrue(configuration, $"remote.{remoteName}.mirror", support);
         }
+
+        RequireIfSet(configuration, "push.pushOption", GitFeature.TransferSetting, support);
+        RequireIfTrue(configuration, "push.followTags", support);
 
         if (configuration.GetString("push.gpgSign") is { } signature && ConfigurationValue.ParseBoolean(signature) != false)
         {
@@ -103,6 +113,23 @@ internal static class TransferSettings
         }
     }
 
+    /// <summary>Records that Git would use another URL than the one that the application gave.</summary>
+    /// <param name="configuration">The configuration.</param>
+    /// <param name="url">The URL, without credentials.</param>
+    /// <param name="isPush">Whether the exchange is a push.</param>
+    /// <param name="support">The operation.</param>
+    /// <exception cref="GitException">The configuration is invalid.</exception>
+    public static void CheckUrl(GitConfiguration configuration, string url, bool isPush, OperationSupport support)
+    {
+        if (RemoteUrls.IsRewritten(configuration, url, isPush))
+        {
+            support.Require(
+                GitFeature.TransferSetting,
+                $"the configuration 'url.*.{(isPush ? "insteadOf' or 'url.*.pushInsteadOf" : "insteadOf")}', which replaces the URL '{UntrustedText.Neutralize(url)}'",
+                "Give the URL that Git would use.");
+        }
+    }
+
     /// <summary>Submodules are not supported. This only matters if the repository contains some.</summary>
     private static void CheckSubmodules(DiskRepository repository, string key, OperationSupport support)
     {
@@ -119,6 +146,14 @@ internal static class TransferSettings
 
                 return;
             }
+        }
+    }
+
+    private static void RequireIfTrue(GitConfiguration configuration, string key, OperationSupport support)
+    {
+        if (configuration.GetBoolean(key) == true)
+        {
+            Require(support, GitFeature.TransferSetting, key);
         }
     }
 

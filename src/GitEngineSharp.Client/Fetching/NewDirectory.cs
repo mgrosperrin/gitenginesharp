@@ -4,10 +4,11 @@ namespace GitEngineSharp.Fetching;
 internal sealed class NewDirectory : IDisposable
 {
     private readonly string _gitDirectory;
-    private readonly bool _hadGitDirectory;
 
     /// <summary>The directories that did not exist, the deepest first, except the one of the repository.</summary>
     private readonly List<string> _parents = [];
+    private bool _hadGitDirectory;
+    private bool _isCreated;
     private bool _isKept;
 
     /// <param name="path">The directory of the clone.</param>
@@ -22,14 +23,23 @@ internal sealed class NewDirectory : IDisposable
         }
 
         _gitDirectory = isBare ? FullPath : Path.Join(FullPath, ".git");
+    }
+
+    public string FullPath { get; }
+
+    /// <summary>Creates the repository.</summary>
+    /// <param name="create">Must fail without a trace if there is already something in the directory of the repository.</param>
+    public void Create(Action create)
+    {
         _hadGitDirectory = Directory.Exists(_gitDirectory);
         for (var parent = Path.GetDirectoryName(_gitDirectory); parent is not null && !Directory.Exists(parent); parent = Path.GetDirectoryName(parent))
         {
             _parents.Add(parent);
         }
-    }
 
-    public string FullPath { get; }
+        create();
+        _isCreated = true;
+    }
 
     public void Keep() => _isKept = true;
 
@@ -40,7 +50,7 @@ internal sealed class NewDirectory : IDisposable
             return;
         }
 
-        if (Directory.Exists(_gitDirectory))
+        if (_isCreated && Directory.Exists(_gitDirectory))
         {
             Clear(_gitDirectory);
             if (!_hadGitDirectory)
@@ -50,9 +60,16 @@ internal sealed class NewDirectory : IDisposable
         }
 
         // Someone else can have written something there in the meantime.
-        foreach (var parent in _parents.Where(Directory.Exists).TakeWhile(p => !Directory.EnumerateFileSystemEntries(p).Any()))
+        try
         {
-            Directory.Delete(parent);
+            foreach (var parent in _parents.Where(Directory.Exists).TakeWhile(p => !Directory.EnumerateFileSystemEntries(p).Any()))
+            {
+                Directory.Delete(parent);
+            }
+        }
+        catch (IOException)
+        {
+            // This has just happened. The cause of the failure of the clone matters more.
         }
     }
 

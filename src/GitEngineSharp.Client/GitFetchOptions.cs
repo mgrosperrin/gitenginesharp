@@ -32,8 +32,8 @@ public sealed class GitFetchOptions
 
     /// <summary>
     /// The name of the server, under which its branches are stored: "refs/remotes/origin/main". If the repository is on the disk, this is
-    /// also the name under which its configuration describes the server. By default, <see cref="GitRemote.Name"/>, or
-    /// "origin".
+    /// also the name under which its configuration describes the server. By default, <see cref="GitRemote.Name"/>. If this is null too, a
+    /// clone and a repository in memory use "origin", and a repository on the disk stores no branch.
     /// </summary>
     public string? RemoteName { get; init; }
 

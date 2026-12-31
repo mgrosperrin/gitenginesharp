@@ -62,6 +62,7 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
                 repository,
                 new GitFetchOptions
                 {
+                    RemoteName = "origin",
                     Branches = branches.Length == 0 ? null : branches,
                     Tags = arguments.Contains("--tags") ? GitTagFetchMode.All : arguments.Contains("--no-tags") ? GitTagFetchMode.None : null,
                     Prune = arguments.Contains("--prune") ? true : null,
@@ -95,6 +96,76 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
         ours.AssertClean();
     }
 
+    /// <summary>What Git does with a URL, whether or not it is that of "origin".</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(true, "main", "other")]
+    [InlineData(false, "main")]
+    [InlineData(true, "--tags")]
+    [InlineData(true, "--prune")]
+    [InlineData(true, "branch.main.merge=refs/heads/other")]
+    [InlineData(true, "branch.main.merge=refs/heads/other", "branch.main.remote=<url>")]
+    public async Task Fetch_by_URL_does_not_use_the_configuration_of_a_server(bool isOrigin, params string[] arguments)
+    {
+        var server = situation.Server;
+        var name = Guid.NewGuid().ToString("N")[..8];
+        var (theirs, ours) = (situation.Origin.Copy($"{name}-theirs"), situation.Origin.Copy($"{name}-ours"));
+        var url = $"file://{server.Repository.Path}";
+        foreach (var (local, address) in new[] { (theirs, url), (ours, server.Url) })
+        {
+            local.Git("config", "remote.origin.url", isOrigin ? address : "https://elsewhere.example.com/a");
+            local.Git("config", "remote.origin.prune", "true");
+            local.Git("config", "remote.origin.pruneTags", "true");
+            local.Git("config", "remote.origin.tagOpt", isOrigin ? "--tags" : "--no-tags");
+            local.Git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+            local.Git("update-ref", "refs/remotes/origin/only-on-origin", "HEAD");
+            foreach (var setting in arguments.Where(a => a.Contains('=', StringComparison.Ordinal)))
+            {
+                var separator = setting.IndexOf('=', StringComparison.Ordinal);
+                local.Git("config", setting[..separator], setting[(separator + 1)..].Replace("<url>", address, StringComparison.Ordinal));
+            }
+        }
+
+        var branches = arguments.Where(a => !a.StartsWith('-') && !a.Contains('=', StringComparison.Ordinal)).ToArray();
+        server.Repository.Environment["GIT_REFLOG_ACTION"] = string.Join(' ', ["fetch", url, .. branches]);
+
+        // Git fails after the fetch if a tag exists with another value.
+        server.Repository.TryRun(["-C", theirs.FullPath, "fetch", .. arguments.Where(a => a.StartsWith('-')), url, .. branches]);
+        using (var repository = ours.Open())
+        {
+            await server.Remote.FetchAsync(
+                repository,
+                new GitFetchOptions
+                {
+                    Branches = branches.Length == 0 ? null : branches,
+                    Tags = arguments.Contains("--tags") ? GitTagFetchMode.All : null,
+                    Prune = arguments.Contains("--prune") ? true : null,
+                },
+                Cancellation);
+            Assert.NotNull(repository.FindReference("refs/remotes/origin/only-on-origin"));
+        }
+
+        Assert.Equal(theirs.GetState(url), ours.GetState(server.Url), ignoreLineEndingDifferences: true);
+        ours.AssertClean();
+    }
+
+    [Fact]
+    public async Task Fetch_by_URL_refuses_settings_that_would_change_it()
+    {
+        var server = situation.Server;
+        foreach (var (key, value) in new[] { ("fetch.pruneTags", "true"), ("url.https://elsewhere.example.com/.insteadOf", server.Url[..12]) })
+        {
+            var local = situation.Origin.Copy(Guid.NewGuid().ToString("N")[..8]);
+            local.Git("config", key, value);
+            var state = local.GetState(server.Url);
+            using var repository = local.Open();
+            var error = await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => server.Remote.FetchAsync(repository, null, Cancellation));
+            Assert.Equal(GitFeature.TransferSetting, error.Feature);
+            Assert.Equal(state, local.GetState(server.Url));
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -112,7 +183,7 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
             theirs.Git("fetch", argument, "origin");
             using var repository = ours.Open();
             await server.Remote.FetchAsync(
-                repository, new GitFetchOptions { Depth = depth, Tags = depth is null ? GitTagFetchMode.All : null }, Cancellation);
+                repository, new GitFetchOptions { RemoteName = "origin", Depth = depth, Tags = depth is null ? GitTagFetchMode.All : null }, Cancellation);
             Assert.Equal(theirs.GetState($"file://{server.Repository.Path}"), ours.GetState(server.Url), ignoreLineEndingDifferences: true);
             ours.AssertClean();
         }
@@ -134,13 +205,13 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
         // The request of the tags fails.
         server.MaxUploadCount = 1;
         await Assert.ThrowsAsync<GitHttpException>(
-            () => server.Remote.FetchAsync(repository, new GitFetchOptions { Branches = ["main"], Depth = 2 }, Cancellation));
+            () => server.Remote.FetchAsync(repository, new GitFetchOptions { RemoteName = "origin", Branches = ["main"], Depth = 2 }, Cancellation));
         AssertUnchanged();
         server.MaxUploadCount = int.MaxValue;
 
         // The pack is too large.
         await Assert.ThrowsAsync<GitInvalidDataException>(
-            () => server.Remote.FetchAsync(repository, new GitFetchOptions { MaxPackLength = 100 }, Cancellation));
+            () => server.Remote.FetchAsync(repository, new GitFetchOptions { RemoteName = "origin", MaxPackLength = 100 }, Cancellation));
         AssertUnchanged();
 
         // Another program holds a lock.
@@ -150,7 +221,7 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllTextAsync(path, "", Cancellation);
             await Assert.ThrowsAsync<GitLockedException>(
-                () => server.Remote.FetchAsync(repository, new GitFetchOptions { Depth = GitFetchOptions.UnlimitedDepth }, Cancellation));
+                () => server.Remote.FetchAsync(repository, new GitFetchOptions { RemoteName = "origin", Depth = GitFetchOptions.UnlimitedDepth }, Cancellation));
             Assert.Equal("", await File.ReadAllTextAsync(path, Cancellation));
             File.Delete(path);
             Assert.Equal(state.Split("\nLoose")[0], local.GetState(server.Url).Split("\nLoose")[0]);
@@ -160,10 +231,10 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
         // The operation is canceled while the pack arrives.
         using var source = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
         server.BeforeUpload = source.Cancel;
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => server.Remote.FetchAsync(repository, null, source.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => server.Remote.FetchAsync(repository, new GitFetchOptions { RemoteName = "origin" }, source.Token));
         local.AssertClean();
         server.BeforeUpload = null;
-        Assert.NotEmpty((await server.Remote.FetchAsync(repository, null, Cancellation)).Updates);
+        Assert.NotEmpty((await server.Remote.FetchAsync(repository, new GitFetchOptions { RemoteName = "origin" }, Cancellation)).Updates);
 
         void AssertUnchanged()
         {
@@ -185,7 +256,7 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
 
         using (var repository = local.Open())
         {
-            var error = await Assert.ThrowsAsync<GitException>(() => server.Remote.FetchAsync(repository, null, Cancellation));
+            var error = await Assert.ThrowsAsync<GitException>(() => server.Remote.FetchAsync(repository, new GitFetchOptions { RemoteName = "origin" }, Cancellation));
             Assert.Contains("'refs/heads/gone/new', which is checked out", error.Message, StringComparison.Ordinal);
             Assert.Equal(state, local.GetState(server.Url));
         }
@@ -194,7 +265,7 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
         local.Git("worktree", "remove", "--force", Path.Join(server.Repository.Root, "worktree"));
         using (var repository = local.Open())
         {
-            var result = await server.Remote.FetchAsync(repository, new GitFetchOptions { Prune = true }, Cancellation);
+            var result = await server.Remote.FetchAsync(repository, new GitFetchOptions { RemoteName = "origin", Prune = true }, Cancellation);
             var rejected = Assert.Single(result.Updates, u => u.Status == GitReferenceUpdateStatus.Rejected);
             Assert.Equal("refs/heads/mine", rejected.Name.ToString());
             Assert.Equal(server.Resolve("main"), repository.FindReference("refs/heads/main")!.TargetId);
@@ -214,7 +285,7 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
 
         using (var repository = local.Open())
         {
-            await server.Remote.FetchAsync(repository, new GitFetchOptions { Prune = true }, Cancellation);
+            await server.Remote.FetchAsync(repository, new GitFetchOptions { RemoteName = "origin", Prune = true }, Cancellation);
             Assert.Equal(tip, repository.FindReference("refs/remotes/origin/main")!.TargetId.ToString());
         }
 

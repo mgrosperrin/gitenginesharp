@@ -110,6 +110,34 @@ public class RepositoryPushTests
         Assert.Contains("conflicts", result.TrackingFailure, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_to_a_URL_changes_no_local_reference(bool isOrigin)
+    {
+        await using var server = await FetchServer.StartAsync();
+        var local = LocalRepository.Clone(server.Repository, "local");
+        local.Git("config", "remote.origin.url", isOrigin ? server.Url : "https://elsewhere.example.com/a");
+
+        // These settings only matter for a push to "origin".
+        local.Git("config", "remote.origin.mirror", "true");
+        local.Git("config", "remote.origin.push", "refs/heads/main:refs/heads/other");
+        local.Git("commit", "-q", "--allow-empty", "-m", "mine");
+        var state = local.GetState(server.Url);
+        using var repository = local.Open();
+        var result = await server.Remote.PushAsync(repository, "main", null, Cancellation);
+        Assert.Equal((GitPushStatus.Updated, null), (result.Status, result.TrackingFailure));
+        Assert.Equal(repository.Head.TargetId, server.Resolve("main"));
+
+        // Git does the same.
+        server.Repository.Git("-C", local.FullPath, "push", $"file://{server.Repository.Path}", "main:by-git");
+        Assert.Equal(state, local.GetState(server.Url));
+
+        local.Git("config", "url.https://elsewhere.example.com/.pushInsteadOf", server.Url[..12]);
+        repository.Configuration!.Reload();
+        await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => server.Remote.PushAsync(repository, "main", null, Cancellation));
+    }
+
     [Fact]
     public async Task Commits_of_the_server_are_never_lost()
     {
@@ -141,7 +169,7 @@ public class RepositoryPushTests
         Assert.Equal((main, state), (server.Resolve("main"), local.GetState(server.Url)));
 
         // With a truncated history, a push still works on top of what the server has.
-        await server.Remote.FetchAsync(repository, null, Cancellation);
+        await server.Remote.FetchAsync(repository, new GitFetchOptions { RemoteName = "origin" }, Cancellation);
         Assert.Equal(
             GitPushStatus.Updated,
             (await server.Remote.PushAsync(repository, "main", new GitPushOptions { RemoteBranchName = "mine" }, Cancellation)).Status);

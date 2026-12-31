@@ -109,7 +109,7 @@ foreach (var file in repository.GetChanges(latest.Id, newest, cancellationToken:
 - Everything received is checked before any reference changes. A truncated history is never hidden: see `IsShallow`.
 - The repository is held in memory. `MaxPackLength` limits what a server can send, 2 GB by default.
 
-This clones to the disk, then uses the server that the configuration of the repository names, like `git fetch` and `git push`. To open an existing repository, use `GitRepository.Open` or `GitRepository.Find`:
+This clones to the disk, then uses the server that the configuration of the repository names, like `git fetch` and `git push`. A `GitRemote` created from a URL does as `git fetch` and `git push` with a URL: `refs/remotes/` does not change unless you give `RemoteName`. To open an existing repository, use `GitRepository.Open` or `GitRepository.Find`:
 
 ```csharp
 using var local = await remote.CloneAsync(path, new GitCloneOptions { WithoutFiles = true }, cancellationToken);

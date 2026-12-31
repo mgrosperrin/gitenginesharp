@@ -22,6 +22,54 @@ public sealed class GitRepositoryTests : IDisposable
 
     private string GitDirectory => Path.Join(_git.Path, ".git");
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Only_one_creation_succeeds(bool isBare, bool exists)
+    {
+        using var git = new TestRepository();
+        for (var i = 0; i < 20; i++)
+        {
+            var path = Path.Join(git.Root, $"parent{i}", "new");
+            if (exists)
+            {
+                Directory.CreateDirectory(path);
+            }
+
+            using var start = new Barrier(4);
+            var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(n => Task.Factory.StartNew(
+                () =>
+                {
+                    start.SignalAndWait();
+                    try
+                    {
+                        GitRepository.Create(path, new GitRepositoryCreationOptions { IsBare = isBare, FirstBranch = $"b{n}" }).Dispose();
+                        return n;
+                    }
+                    catch (GitException)
+                    {
+                        return -1;
+                    }
+                },
+                TestContext.Current.CancellationToken,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default)));
+            Assert.InRange(results.Count(r => r >= 0), exists ? 0 : 1, 1);
+            var directory = isBare ? path : Path.Join(path, ".git");
+            if (results.Max() is >= 0 and var winner)
+            {
+                Assert.Equal($"ref: refs/heads/b{winner}\n", File.ReadAllText(Path.Join(directory, "HEAD")));
+                Assert.Equal(["HEAD", "config", "description", "hooks", "info", "objects", "refs"], GetNames(directory));
+            }
+
+            Assert.DoesNotContain(GetNames(Path.GetDirectoryName(directory)!), n => n.StartsWith(".git-", StringComparison.Ordinal));
+        }
+
+        static string[] GetNames(string directory) =>
+            [.. Directory.GetFileSystemEntries(directory).Select(e => Path.GetFileName(e)).Order(StringComparer.Ordinal)];
+    }
+
     [Fact]
     public void Repository_of_Git_is_read()
     {

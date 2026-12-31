@@ -39,7 +39,7 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Fe
         var localTips = repository.GetReferences().Select(r => r.TargetId).OfType<ObjectId>().ToList();
         using var objects = new StagedObjects(repository.Objects, localTips);
         var receiver = new ObjectReceiver(session, objects, localTips, settings.MaxPackLength);
-        var changes = new ReferenceChanges(repository, objects, string.Join(' ', ["fetch", settings.RemoteName, .. settings.Branches ?? []]));
+        var changes = new ReferenceChanges(repository, objects, string.Join(' ', ["fetch", settings.LogName, .. settings.Branches ?? []]));
         var names = selection.Stored.Select(s => s.Destination).ToHashSet();
         var tags = selection.FollowsTags
             ? server.All.Where(r => r.Name.Bytes.StartsWith("refs/tags/"u8) && !changes.Exists(r.Name) && !names.Contains(r.Name)).ToList()

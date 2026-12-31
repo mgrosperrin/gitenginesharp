@@ -69,7 +69,15 @@ public sealed class GitRemote : IDisposable
     /// <summary>Whether <see cref="GetBranchAsync"/> can work with this URL. If false, it always fails. No network access.</summary>
     public bool IsGetBranchSupported => IsSupported(_push, () => CheckPush(null));
 
-    /// <summary>Whether <see cref="PushAsync(GitCommit, GitTreeSnapshot, GitBranchTip, CancellationToken)"/> can work with this URL. If false, it always fails. No network access.</summary>
+    /// <summary>
+    /// Whether <see cref="PushAsync(GitCommit, GitTreeSnapshot, GitBranchTip, CancellationToken)"/> and
+    /// <see cref="PushAsync(GitRepository, string, GitPushOptions, CancellationToken)"/> can work with this URL. If false, they always fail.
+    /// No network access.
+    /// </summary>
+    /// <remarks>
+    /// One obstacle depends on the options, and this is true nevertheless: if the configuration contains "remote.origin.push", the push of a
+    /// repository fails unless <see cref="GitPushOptions.RemoteBranchName"/> is set.
+    /// </remarks>
     public bool IsPushSupported => IsSupported(_push, () => CheckPush(null));
 
     /// <summary>
@@ -222,7 +230,7 @@ public sealed class GitRemote : IDisposable
 
     /// <summary>
     /// Pushes a branch of a repository, with all the commits that the server lacks, like "git push". The local reference that follows the
-    /// branch, such as "refs/remotes/origin/main", changes too.
+    /// branch, such as "refs/remotes/origin/main", changes too if the name of the server is known: see <see cref="GitPushOptions.RemoteName"/>.
     /// </summary>
     /// <param name="repository">The repository, on the disk or in memory.</param>
     /// <param name="branchName">The short name of the branch in the repository, such as "main".</param>
@@ -258,8 +266,8 @@ public sealed class GitRemote : IDisposable
         options ??= new GitPushOptions();
         var remoteName = options.RemoteName ?? PushName;
         var support = CheckPush(repository, remoteName);
-        var key = $"remote.{remoteName ?? FetchSettings.DefaultRemoteName}.push";
-        if (options.RemoteBranchName is null && repository.Configuration?.GetAll(key).Count > 0)
+        var key = $"remote.{remoteName}.push";
+        if (remoteName is not null && options.RemoteBranchName is null && repository.Configuration?.GetAll(key).Count > 0)
         {
             support.Require(
                 GitFeature.TransferSetting,
@@ -275,8 +283,9 @@ public sealed class GitRemote : IDisposable
             throw new ArgumentException("The commit to replace is null or uses another hash algorithm than the repository.", nameof(options));
         }
 
-        var settings = FetchSettings.Read(new GitFetchOptions(), remoteName, repository);
-        return await new RepositoryPush(_pusher, repository, name, target, options.ReplacedCommitId, settings)
+        // As with "git push" and a URL, even that of a server of the configuration, nothing follows a branch without the name of the server.
+        var tracking = remoteName is null ? null : FetchSettings.GetDestination(repository, remoteName, target);
+        return await new RepositoryPush(_pusher, repository, name, target, options.ReplacedCommitId, tracking)
             .RunAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -446,7 +455,10 @@ public sealed class GitRemote : IDisposable
     /// <param name="options">How to create the repository.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The repository, to dispose of after use. Credentials are never written in it.</returns>
-    /// <remarks>If the method fails, it deletes what it created.</remarks>
+    /// <remarks>
+    /// If the method fails, it deletes what it created. If the configuration of the user replaces the URL ("url.*.insteadOf"), it fails:
+    /// give the URL that Git would use.
+    /// </remarks>
     /// <exception cref="ArgumentException">An option is invalid.</exception>
     /// <exception cref="GitFeatureNotSupportedException">
     /// The transport is not supported, the configuration of the user asks for something that is not supported, or files would have to be
@@ -477,6 +489,11 @@ public sealed class GitRemote : IDisposable
         var settings = FetchSettings.CreateForClone(options.Fetch ?? new GitFetchOptions(), configuration, options.IsBare);
         var support = new OperationSupport(options.RepositoryOptions ?? new GitRepositoryOptions());
         TransferSettings.CheckTransport(configuration, null, _fetch, support);
+        if (Name is null)
+        {
+            TransferSettings.CheckUrl(configuration, _fetch.Url, isPush: false, support);
+        }
+
         support.ThrowIfUnsupported();
         using var directory = new NewDirectory(path, options.IsBare);
         var result = await OpenFetchAsync(
@@ -495,6 +512,12 @@ public sealed class GitRemote : IDisposable
     /// <summary>
     /// Retrieves what a repository lacks. Only "refs/remotes/" and "refs/tags/" change: the local branches stay as they are.
     /// </summary>
+    /// <remarks>
+    /// For a repository on the disk, the name of the server must be known, from <see cref="Open"/> or from
+    /// <see cref="GitFetchOptions.RemoteName"/>. Otherwise, this does the same as "git fetch" with a URL, even if a server of the configuration
+    /// has it: what was read is only written in "FETCH_HEAD", by default the current branch of the server, and tags are only stored if
+    /// <see cref="GitFetchOptions.Tags"/> asks for all of them.
+    /// </remarks>
     /// <param name="repository">The repository. If the method fails, its references are unchanged.</param>
     /// <param name="options">What to retrieve, or null for all the branches, with their tags.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
@@ -512,8 +535,18 @@ public sealed class GitRemote : IDisposable
     {
         ArgumentNullException.ThrowIfNull(repository);
         _fetch.Support.ThrowIfUnsupported();
-        var settings = FetchSettings.Read(options ?? new GitFetchOptions(), Name, repository);
-        CheckFetch(repository, settings.RemoteName).ThrowIfUnsupported();
+        options ??= new GitFetchOptions();
+        var support = CheckFetch(repository, options.RemoteName);
+        if ((options.RemoteName ?? Name) is null && options.Branches is null && repository.Configuration?.GetBoolean("fetch.pruneTags") == true)
+        {
+            support.Require(
+                GitFeature.TransferSetting,
+                "the configuration 'fetch.pruneTags', with which Git would delete tags",
+                $"Set {nameof(GitFetchOptions)}.{nameof(GitFetchOptions.RemoteName)} or {nameof(GitFetchOptions.Branches)}.");
+        }
+
+        support.ThrowIfUnsupported();
+        var settings = FetchSettings.Read(options, Name, _fetch.Url, repository);
         await repository.ChangeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -554,7 +587,13 @@ public sealed class GitRemote : IDisposable
         var support = new OperationSupport(repository?.Options ?? new GitRepositoryOptions());
         if (repository?.Disk is { } disk)
         {
-            TransferSettings.CheckFetch(disk, remoteName ?? Name ?? FetchSettings.DefaultRemoteName, _fetch, support);
+            // The fetch uses the settings of the current branch. This fails if its name is not valid UTF-8.
+            _ = RemoteNames.GetCurrentBranchSection(repository);
+            TransferSettings.CheckFetch(disk, remoteName ?? Name, _fetch, support);
+            if (Name is null)
+            {
+                TransferSettings.CheckUrl(disk.Configuration, _fetch.Url, isPush: false, support);
+            }
         }
 
         return support;
@@ -568,7 +607,11 @@ public sealed class GitRemote : IDisposable
         var support = new OperationSupport(repository?.Options ?? new GitRepositoryOptions());
         if (repository?.Disk is { } disk)
         {
-            TransferSettings.CheckPush(disk, remoteName ?? PushName ?? FetchSettings.DefaultRemoteName, _push, support);
+            TransferSettings.CheckPush(disk, remoteName ?? PushName, _push, support);
+            if (Name is null)
+            {
+                TransferSettings.CheckUrl(disk.Configuration, _push.Url, isPush: true, support);
+            }
         }
 
         return support;

@@ -1,3 +1,4 @@
+using System.Text;
 using GitEngineSharp.Tests;
 
 namespace GitEngineSharp.Client.Tests;
@@ -42,7 +43,7 @@ public class DiskCloneTests
             Assert.Equal(server.Resolve("main"), clone.Head.TargetId);
             Assert.Equal(5, clone.CountHistory(clone.Head.TargetId!.Value, null, Cancellation));
             server.Commit("main", 1);
-            Assert.Equal("refs/remotes/origin/main", Assert.Single((await server.Remote.FetchAsync(clone, null, Cancellation)).Updates).Name.ToString());
+            Assert.Equal("refs/remotes/origin/main", Assert.Single((await server.Remote.FetchAsync(clone, new GitFetchOptions { RemoteName = "origin" }, Cancellation)).Updates).Name.ToString());
         }
 
         local.AssertClean();
@@ -110,6 +111,86 @@ public class DiskCloneTests
         (await CloneAsync(server, path, new GitCloneOptions { IsBare = true })).Dispose();
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Repository_that_appears_in_the_meantime_is_not_touched(bool isBare, bool exists)
+    {
+        await using var server = await FetchServer.StartAsync();
+        var path = Path.Join(server.Repository.Root, "a", "b");
+        if (exists)
+        {
+            Directory.CreateDirectory(path);
+        }
+
+        string[]? files = null;
+        server.BeforeUpload = () =>
+        {
+            if (files is null)
+            {
+                server.Repository.Git(["init", "-q", .. isBare ? ["--bare"] : Array.Empty<string>(), path]);
+                files = GetFiles();
+            }
+        };
+        await Assert.ThrowsAsync<GitException>(() => CloneAsync(server, path, new GitCloneOptions { IsBare = isBare, WithoutFiles = !isBare }));
+        Assert.NotEmpty(files!);
+        Assert.Equal(files, GetFiles());
+
+        string[] GetFiles() => [.. Directory.GetFileSystemEntries(path, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
+    }
+
+    [Fact]
+    public async Task Objects_are_protected_until_the_references_designate_them()
+    {
+        await using var server = await FetchServer.StartAsync();
+
+        // The lock of the template stops the clone just before its last references.
+        var template = Directory.CreateDirectory(Path.Join(server.Repository.Root, "template")).FullName;
+        await File.WriteAllTextAsync(Path.Join(template, "HEAD.lock"), "", Cancellation);
+        await File.WriteAllTextAsync(
+            Path.Join(server.Repository.Root, "empty.config"),
+            $"[init]\n\ttemplateDir = {template.Replace('\\', '/')}\n[core]\n\tfilesRefLockTimeout = 60000\n",
+            Cancellation);
+        var local = new LocalRepository(server.Repository, Path.Join(server.Repository.Root, "local"));
+        var clone = Task.Run(() => CloneAsync(server, local.FullPath, new GitCloneOptions { WithoutFiles = true }), Cancellation);
+        while (!clone.IsCompleted && !File.Exists(Path.Join(local.FullPath, ".git", "packed-refs")))
+        {
+            await Task.Delay(5, Cancellation);
+        }
+
+        await Task.Delay(50, Cancellation);
+        Assert.False(clone.IsCompleted);
+        Assert.Single(local.GetPackFiles("*.keep"));
+        File.Delete(Path.Join(local.GitDirectory, "HEAD.lock"));
+        (await clone).Dispose();
+        local.AssertClean();
+    }
+
+    [Fact]
+    public async Task Branch_whose_name_is_not_UTF_8_is_refused()
+    {
+        await using var server = await FetchServer.StartAsync();
+        var git = Path.Join(server.Repository.Path, ".git");
+        await File.WriteAllBytesAsync(
+            Path.Join(git, "packed-refs"), [.. Encoding.ASCII.GetBytes($"{server.Resolve("main")} refs/heads/caf"), 0xE9, (byte)'\n'], Cancellation);
+        await File.WriteAllBytesAsync(Path.Join(git, "HEAD"), [.. "ref: refs/heads/caf"u8, 0xE9, (byte)'\n'], Cancellation);
+        var path = Path.Join(server.Repository.Root, "local");
+        await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => CloneAsync(server, path, new GitCloneOptions { WithoutFiles = true }));
+        Assert.False(Directory.Exists(path));
+
+        // The same branch, in a repository on the disk.
+        await File.WriteAllTextAsync(Path.Join(git, "HEAD"), "ref: refs/heads/missing\n", Cancellation);
+        (await CloneAsync(server, path, new GitCloneOptions { IsBare = true, Fetch = new GitFetchOptions { Tags = GitTagFetchMode.None } })).Dispose();
+        await File.WriteAllBytesAsync(Path.Join(path, "HEAD"), [.. "ref: refs/heads/caf"u8, 0xE9, (byte)'\n'], Cancellation);
+        using var bare = new LocalRepository(server.Repository, path).Open();
+        Assert.ThrowsAny<GitException>(() => GitRemote.Open(bare));
+        using var remote = GitRemote.Open(bare, "origin", httpOptions: server.HttpOptions);
+        Assert.False(remote.IsFetchSupported);
+        Assert.True(remote.IsPushSupported);
+        await Assert.ThrowsAnyAsync<GitException>(() => remote.FetchAsync(bare, null, Cancellation));
+    }
+
     [Fact]
     public async Task Configuration_of_the_user_applies()
     {
@@ -125,7 +206,8 @@ public class DiskCloneTests
         var error = await Assert.ThrowsAsync<GitException>(() => CloneAsync(server, path, new GitCloneOptions { IsBare = true }));
         Assert.Contains("truncated", error.Message, StringComparison.Ordinal);
 
-        foreach (var text in new[] { "[transfer]\n\tfsckObjects = true\n", "[protocol]\n\tallow = never\n" })
+        var rule = $"[url \"https://elsewhere.example.com/\"]\n\tinsteadOf = {server.Url[..12]}\n";
+        foreach (var text in new[] { rule, "[transfer]\n\tfsckObjects = true\n", "[protocol]\n\tallow = never\n" })
         {
             await File.WriteAllTextAsync(configuration, text, Cancellation);
             await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => CloneAsync(server, path, new GitCloneOptions { IsBare = true }));

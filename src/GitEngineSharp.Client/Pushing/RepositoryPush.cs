@@ -12,9 +12,9 @@ namespace GitEngineSharp.Pushing;
 /// <param name="name">The full name of the branch in the repository.</param>
 /// <param name="remoteName">The full name of the branch on the server.</param>
 /// <param name="replacedId">The value that the server must have for its history to be replaced, or null to only add commits.</param>
-/// <param name="settings">Under which names the repository stores the branches of the server.</param>
+/// <param name="tracking">The full name of the local reference that follows the branch of the server, or null.</param>
 internal sealed class RepositoryPush(
-    Pusher pusher, GitRepository repository, GitPath name, GitPath remoteName, ObjectId? replacedId, FetchSettings settings)
+    Pusher pusher, GitRepository repository, GitPath name, GitPath remoteName, ObjectId? replacedId, GitPath? tracking)
 {
     /// <exception cref="GitException">The branch does not exist, or an object is missing.</exception>
     public async Task<GitPushResult> RunAsync(CancellationToken cancellationToken)
@@ -77,7 +77,7 @@ internal sealed class RepositoryPush(
     /// <returns>Why this was not possible, or null. The push itself has succeeded.</returns>
     private async ValueTask<string?> TrackAsync(ObjectId id, CancellationToken cancellationToken)
     {
-        if (settings.GetDestination(remoteName) is not { } destination)
+        if (tracking is not { } destination)
         {
             return null;
         }

@@ -38,16 +38,14 @@ internal sealed class Refspec
     {
         var isForced = text.StartsWith('+');
         var isNegative = text.StartsWith('^');
-        var rule = isForced || isNegative ? text[1..] : text;
-        var separator = rule.LastIndexOf(':');
-        var source = separator < 0 ? rule : rule[..separator];
+        var (rule, separator, source) = Split(text);
         var destination = separator < 0 || separator == rule.Length - 1 ? null : rule[(separator + 1)..];
         if (source is "" or "@")
         {
             source = isNegative ? "" : "HEAD";
         }
 
-        if (ObjectId.TryParse(source, out _))
+        if (DesignatesObject(text))
         {
             throw new GitFeatureNotSupportedException(
                 GitFeature.TransferSetting, $"the rule '{UntrustedText.Neutralize(text)}', which designates an object by its ID", "Use the name of a reference.");
@@ -60,6 +58,9 @@ internal sealed class Refspec
             ? new Refspec(source, destination is null ? default(GitPath?) : Complete(destination), isForced, isNegative)
             : throw new GitInvalidDataException($"The rule '{UntrustedText.Neutralize(text)}' of a remote is invalid.");
     }
+
+    /// <summary>Whether a rule designates an object by its ID instead of a reference, which is not supported.</summary>
+    public static bool DesignatesObject(string text) => ObjectId.TryParse(Split(text).Source, out _);
 
     /// <summary>The complete names that a short name can designate on a server, the first ones being preferred.</summary>
     public static IEnumerable<GitPath> GetFullNames(GitPath name)
@@ -82,6 +83,13 @@ internal sealed class Refspec
     /// <summary>The name on the server of a local reference, or null if the rule does not store anything there.</summary>
     /// <param name="name">The complete name.</param>
     public GitPath? GetSource(GitPath name) => Destination is { } destination ? Convert(name, destination, Source) : null;
+
+    private static (string Rule, int Separator, string Source) Split(string text)
+    {
+        var rule = text.StartsWith('+') || text.StartsWith('^') ? text[1..] : text;
+        var separator = rule.LastIndexOf(':');
+        return (rule, separator, separator < 0 ? rule : rule[..separator]);
+    }
 
     private static bool IsValid(string name)
     {

@@ -15,8 +15,8 @@ public sealed record GitPushOptions
     public ObjectId? ReplacedCommitId { get; init; }
 
     /// <summary>
-    /// The name of the server in the repository: its reference "refs/remotes/origin/main" follows the branch. By default,
-    /// <see cref="GitRemote.PushName"/>, or "origin".
+    /// The name of the server in the repository, such as "origin": the local reference "refs/remotes/origin/main" then follows the branch.
+    /// By default, <see cref="GitRemote.PushName"/>. If this is null too, no local reference changes, as with "git push" and a URL.
     /// </summary>
     public string? RemoteName { get; init; }
 }

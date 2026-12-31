@@ -1,5 +1,6 @@
 using GitEngineSharp.Protocol;
 using GitEngineSharp.References;
+using GitEngineSharp.Remotes;
 using GitEngineSharp.Repositories;
 
 namespace GitEngineSharp.Fetching;
@@ -17,7 +18,8 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
         try
         {
             var serverBranch = FindServerBranch(server, DefaultBranch);
-            var references = await ReceiveAsync(repository, server, serverBranch, acceptsLimits: true, cancellationToken).ConfigureAwait(false);
+            var (references, addition) = await ReceiveAsync(repository, server, serverBranch, acceptsLimits: true, cancellationToken).ConfigureAwait(false);
+            using var protection = addition;
             var values = references.ToDictionary(r => r.Destination, r => ReferenceValue.To(r.Source.Id!.Value));
             var head = ChooseBranch(serverBranch) ?? DefaultBranch;
             if (GetRemoteHead(serverBranch) is { } remoteHead && values.ContainsKey(remoteHead))
@@ -63,10 +65,14 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
         CancellationToken cancellationToken)
     {
         var server = await ServerReferences.ReadAsync(session, settings.GetPrefixes(), cancellationToken).ConfigureAwait(false);
-        var repository = GitRepository.Create(
-            directory.FullPath,
-            new GitRepositoryCreationOptions { IsBare = options.IsBare, HashAlgorithm = session.Algorithm, RepositoryOptions = options.RepositoryOptions },
-            environment);
+        if (!options.IsBare && ChooseBranch(FindServerBranch(server, DefaultBranch)) is { } current)
+        {
+            // Fails before the clone if its name is not valid UTF-8.
+            _ = RemoteNames.GetBranchSection(current);
+        }
+
+        directory.Create(() => RepositoryCreator.Create(directory.FullPath, options.IsBare, null, session.Algorithm, environment));
+        var repository = GitRepository.Open(directory.FullPath, options.RepositoryOptions, environment);
         try
         {
             check(repository);
@@ -74,7 +80,8 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
             WriteRemote(configuration, options.IsBare, url);
             var acceptsLimits = settings.Depth is not null || configuration.GetBoolean("clone.rejectShallow") != true;
             var serverBranch = FindServerBranch(server, $"{BranchPrefix}{configuration.GetString("init.defaultBranch") ?? "master"}");
-            var stored = await ReceiveAsync(repository, server, serverBranch, acceptsLimits, cancellationToken).ConfigureAwait(false);
+            var (stored, addition) = await ReceiveAsync(repository, server, serverBranch, acceptsLimits, cancellationToken).ConfigureAwait(false);
+            using var protection = addition;
             var references = (DiskReferenceStore)repository.References;
             references.CreatePacked(stored.Select(s => (s.Destination, s.Source.Id!.Value, GetPeeled(repository, s.Source.Id.Value, cancellationToken))));
 
@@ -142,7 +149,7 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
     /// <summary>Remembers from which branch of the server the current one comes.</summary>
     private void WriteBranch(GitConfiguration configuration, GitPath name)
     {
-        var section = $"branch.{name.ToString()[BranchPrefix.Length..]}";
+        var section = RemoteNames.GetBranchSection(name);
         configuration.Set($"{section}.remote", settings.RemoteName);
         configuration.Set($"{section}.merge", name.ToString());
         if (configuration.GetString("branch.autoSetupRebase") is "always" or "remote")
@@ -152,8 +159,10 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
     }
 
     /// <summary>Receives the objects of a new repository, and adds them to it.</summary>
-    /// <returns>The references to store: the branches of the server and the tags.</returns>
-    private async ValueTask<IReadOnlyCollection<StoredReference>> ReceiveAsync(
+    /// <returns>
+    /// The references to store, which are the branches of the server and the tags, and what protects their objects until then.
+    /// </returns>
+    private async ValueTask<(IReadOnlyCollection<StoredReference> References, IObjectAddition Addition)> ReceiveAsync(
         GitRepository repository, ServerReferences server, GitPath? serverBranch, bool acceptsLimits, CancellationToken cancellationToken)
     {
         var selection = new FetchSelection(settings, server);
@@ -192,9 +201,17 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        using var addition = await objects.AddToRepositoryAsync(keepsPacks: true, CancellationToken.None).ConfigureAwait(false);
-        addition.ApplyShallow();
-        return stored.Values;
+        var addition = await objects.AddToRepositoryAsync(keepsPacks: true, CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            addition.ApplyShallow();
+            return (stored.Values, addition);
+        }
+        catch
+        {
+            addition.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Whether the clone must designate a commit instead of a branch.</summary>
