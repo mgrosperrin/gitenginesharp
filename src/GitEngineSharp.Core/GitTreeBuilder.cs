@@ -4,7 +4,7 @@ using GitEngineSharp.Objects;
 
 namespace GitEngineSharp;
 
-/// <summary>Builds a complete tree in memory, without a disk. Not thread-safe.</summary>
+/// <summary>Builds a complete tree in memory, without a disk. Files can be added concurrently.</summary>
 /// <remarks>
 /// Paths use "/" and are relative to the root. Those that could harm a checkout are refused: "..", ".git" and their
 /// Windows and macOS variants. Contents are not copied: they must not change until the tree has been sent or stored.
@@ -16,6 +16,7 @@ public sealed class GitTreeBuilder
     private const int BufferSize = 64 * 1024;
 
     private readonly GitHashAlgorithm _algorithm;
+    private readonly Lock _lock = new();
     private readonly DirectoryNode _root = new();
     private readonly Dictionary<ObjectId, ObjectSource> _blobs = [];
 
@@ -39,8 +40,7 @@ public sealed class GitTreeBuilder
         ValidateFileMode(mode);
         CheckPath(path, mode);
         var blob = GitBlob.Create(content, _algorithm);
-        AddNode(path, mode, blob.Id);
-        _blobs.TryAdd(blob.Id, ObjectSource.FromObject(blob));
+        AddNode(path, mode, blob.Id, ObjectSource.FromObject(blob));
         return blob.Id;
     }
 
@@ -69,8 +69,7 @@ public sealed class GitTreeBuilder
         ValidateFileMode(mode);
         CheckPath(path, mode);
         var id = await ComputeIdAsync(length, open, cancellationToken).ConfigureAwait(false);
-        AddNode(path, mode, id);
-        _blobs.TryAdd(id, ObjectSource.FromStream(id, length, open));
+        AddNode(path, mode, id, ObjectSource.FromStream(id, length, open));
         return id;
     }
 
@@ -91,13 +90,20 @@ public sealed class GitTreeBuilder
             throw new ArgumentException("The ID is null or uses another hash algorithm.", nameof(id));
         }
 
-        CheckPath(path, mode);
-        AddNode(path, mode, id);
+        AddNode(path, mode, id, null);
     }
 
     /// <summary>Creates the trees. The builder can then be completed and used again.</summary>
     /// <returns>The root directory and the objects it needs.</returns>
     public GitTreeSnapshot Build()
+    {
+        lock (_lock)
+        {
+            return BuildCore();
+        }
+    }
+
+    private GitTreeSnapshot BuildCore()
     {
         var trees = new Dictionary<ObjectId, ObjectSource>();
         GitTree? root = null;
@@ -132,8 +138,16 @@ public sealed class GitTreeBuilder
         }
     }
 
-    /// <summary>Checks that the path is safe and free, without changing anything.</summary>
+    /// <summary>Checks that the path is safe and free, without changing anything. Avoids reading a content for nothing.</summary>
     private void CheckPath(GitPath path, GitFileMode mode)
+    {
+        lock (_lock)
+        {
+            CheckPathCore(path, mode);
+        }
+    }
+
+    private void CheckPathCore(GitPath path, GitFileMode mode)
     {
         DirectoryNode? directory = _root;
         var rest = path.Memory;
@@ -175,11 +189,22 @@ public sealed class GitTreeBuilder
         }
     }
 
-    private void AddNode(GitPath path, GitFileMode mode, ObjectId id)
+    private void AddNode(GitPath path, GitFileMode mode, ObjectId id, ObjectSource? blob)
     {
-        // Checked again because another path may have been added while a content was being read.
-        CheckPath(path, mode);
+        lock (_lock)
+        {
+            // Checked again because another path may have been added while a content was being read.
+            CheckPathCore(path, mode);
+            AddNodeCore(path, mode, id);
+            if (blob is not null)
+            {
+                _blobs.TryAdd(id, blob);
+            }
+        }
+    }
 
+    private void AddNodeCore(GitPath path, GitFileMode mode, ObjectId id)
+    {
         // Copied because the memory of the path belongs to the caller.
         ReadOnlyMemory<byte> rest = path.Bytes.ToArray();
         var directory = _root;

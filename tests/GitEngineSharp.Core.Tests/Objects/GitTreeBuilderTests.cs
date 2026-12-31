@@ -123,6 +123,8 @@ public class GitTreeBuilderTests
     [InlineData(".git::$INDEX_ALLOCATION/config")]
     [InlineData(".g\u200cit/config")]
     [InlineData("a\0b")]
+    [InlineData(".gitmodules/x")]
+    [InlineData("a/.gitattributes/x")]
     public void Dangerous_paths_are_refused(string path)
     {
         var builder = new GitTreeBuilder();
@@ -169,6 +171,33 @@ public class GitTreeBuilderTests
             cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Single(builder.Build().Root.Entries);
+    }
+
+    [Fact]
+    public async Task Files_can_be_added_concurrently()
+    {
+        var concurrent = new GitTreeBuilder();
+        var sequential = new GitTreeBuilder();
+        await Task.WhenAll(Enumerable.Range(0, 1000).Select(async i =>
+        {
+            await Task.Yield();
+            await concurrent.AddFileAsync(
+                $"d{i % 10}/f{i}",
+                1,
+                async _ =>
+                {
+                    await Task.Yield();
+                    return new MemoryStream([(byte)i]);
+                },
+                cancellationToken: TestContext.Current.CancellationToken);
+        }));
+        for (var i = 0; i < 1000; i++)
+        {
+            sequential.AddFile($"d{i % 10}/f{i}", new[] { (byte)i });
+        }
+
+        Assert.Equal(sequential.Build().Id, concurrent.Build().Id);
+        Assert.Equal(sequential.Build().ObjectCount, concurrent.Build().ObjectCount);
     }
 
     [Fact]
