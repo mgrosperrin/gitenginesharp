@@ -193,6 +193,21 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
         Assert.False(File.Exists(Path.Join(ours.GitDirectory, "shallow")));
     }
 
+    [Fact]
+    public async Task Branch_named_HEAD_does_not_make_a_loop()
+    {
+        await using var server = await FetchServer.StartAsync();
+        var local = LocalRepository.Clone(server.Repository, "local");
+        local.Git("config", "remote.origin.url", server.Url);
+        local.Git("config", "remote.origin.followRemoteHEAD", "always");
+        server.Repository.Git("update-ref", "refs/heads/HEAD", "refs/heads/main");
+        server.Repository.Git("symbolic-ref", "HEAD", "refs/heads/HEAD");
+        using var repository = local.Open();
+        await server.Remote.FetchAsync(repository, new GitFetchOptions { RemoteName = "origin" }, Cancellation);
+        Assert.NotEqual("refs/remotes/origin/HEAD", File.ReadAllText(Path.Join(local.GitDirectory, "refs/remotes/origin/HEAD")).Replace("ref: ", "", StringComparison.Ordinal).Trim());
+        Assert.NotNull(repository.FindReference("refs/remotes/origin/HEAD"));
+    }
+
     /// <summary>
     /// Setting, options and local value, then the expected value. The value of a mirror is its own "HEAD". Compared with a recent Git, except
     /// for "fetch.followRemoteHEAD", that few versions know.

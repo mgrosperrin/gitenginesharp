@@ -57,6 +57,12 @@ internal sealed class RemoteHead
         var target = _isMirror
             ? branch.Name
             : new GitPath((byte[])[.. new GitPath($"refs/remotes/{_remoteName}/").Bytes, .. branch.Name.Bytes["refs/heads/".Length..]]);
+        if (target == name)
+        {
+            // A branch named "HEAD": the reference would designate itself.
+            return null;
+        }
+
         ObjectId? oldId = null;
         ObjectId? newId = null;
         try
