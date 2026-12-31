@@ -29,12 +29,12 @@ public sealed class GitRepository : IDisposable
     {
     }
 
-    internal GitRepository(IObjectStore objects)
+    internal GitRepository(IRepositoryObjects objects)
         : this(objects, new MemoryReferenceStore(), null)
     {
     }
 
-    private GitRepository(IObjectStore objects, IReferenceStore references, DiskRepository? disk) =>
+    private GitRepository(IRepositoryObjects objects, IReferenceStore references, DiskRepository? disk) =>
         (Objects, References, Disk) = (objects, references, disk);
 
     /// <summary>The hash algorithm of all the IDs of the repository.</summary>
@@ -85,7 +85,7 @@ public sealed class GitRepository : IDisposable
         }
     }
 
-    internal IObjectStore Objects { get; }
+    internal IRepositoryObjects Objects { get; }
 
     internal IReferenceStore References { get; }
 

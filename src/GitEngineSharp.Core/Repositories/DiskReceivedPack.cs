@@ -1,10 +1,11 @@
+using System.Text;
 using GitEngineSharp.Files;
 using GitEngineSharp.Packs;
 
 namespace GitEngineSharp.Repositories;
 
 /// <summary>A pack that was received in a temporary file. It is deleted, unless it is added to the repository.</summary>
-internal sealed class DiskReceivedPack : IDisposable
+internal sealed class DiskReceivedPack : IReceivedPack
 {
     private readonly string _directory;
     private readonly string _path;
@@ -35,12 +36,22 @@ internal sealed class DiskReceivedPack : IDisposable
     /// <summary>The objects.</summary>
     public ReceivedPack Content { get; }
 
+    /// <summary>Whether an object is too large to be read as a whole.</summary>
+    /// <param name="ids">The objects to examine.</param>
+    /// <param name="maxLength">The largest size.</param>
+    public bool HasLargerObject(IEnumerable<ObjectId> ids, long maxLength) => ids.Any(id =>
+        PackReader.ReadHeader(_storage, Content.Entries[id].Offset, id.Algorithm).Header is { IsDelta: false } header && header.Length > maxLength);
+
     /// <summary>Writes the index, then gives all the files their final names. <see cref="Content"/> can no longer be used.</summary>
-    public void Install()
+    /// <param name="isKept">
+    /// Whether to protect the pack from "git gc" with a ".keep" file, which the caller must delete once references designate the objects.
+    /// </param>
+    /// <returns>The path of the ".keep" file, or null if there is none or if it already existed.</returns>
+    public string? Install(bool isKept = false)
     {
         if (_entries.Count == 0)
         {
-            return;
+            return null;
         }
 
         if (_options.Hardening.IncludesPacks)
@@ -52,6 +63,8 @@ internal sealed class DiskReceivedPack : IDisposable
         _storage.Dispose();
         var index = Path.Join(_directory, $"tmp_idx_{Guid.NewGuid():N}");
         var reverseIndex = Path.Join(_directory, $"tmp_rev_{Guid.NewGuid():N}");
+        string? keepPath = null;
+        var isInstalled = false;
         try
         {
             Write(index, stream => PackIndexWriter.WriteIndex(stream, _entries, _checksum));
@@ -63,6 +76,7 @@ internal sealed class DiskReceivedPack : IDisposable
             // A pack only exists for other programs once it has an index: it comes last.
             var path = Path.Join(_directory, $"pack-{_checksum}");
             _options.Loose.Permissions?.Apply(_path);
+            keepPath = isKept ? CreateKeepFile(path + ".keep") : null;
             ReadOnlyFile.Install(_path, path + ".pack");
             if (_options.WritesReverseIndex)
             {
@@ -70,9 +84,16 @@ internal sealed class DiskReceivedPack : IDisposable
             }
 
             ReadOnlyFile.Install(index, path + ".idx");
+            isInstalled = true;
+            return keepPath;
         }
         finally
         {
+            if (!isInstalled && keepPath is not null)
+            {
+                File.Delete(keepPath);
+            }
+
             ReadOnlyFile.Delete(index);
             ReadOnlyFile.Delete(reverseIndex);
         }
@@ -83,6 +104,21 @@ internal sealed class DiskReceivedPack : IDisposable
         Content.Dispose();
         _storage.Dispose();
         ReadOnlyFile.Delete(_path);
+    }
+
+    /// <returns>The path, or null if the file already exists: someone else decides when to delete it.</returns>
+    private static string? CreateKeepFile(string path)
+    {
+        try
+        {
+            using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            file.Write(Encoding.UTF8.GetBytes($"fetch {Environment.ProcessId}\n"));
+            return path;
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            return null;
+        }
     }
 
     private void Write(string path, Action<Stream> write)

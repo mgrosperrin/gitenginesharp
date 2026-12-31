@@ -60,4 +60,10 @@ public enum GitFeature
     /// An encoding of the attribute "working-tree-encoding" that .NET does not provide, or that it does not convert exactly like Git.
     /// </summary>
     WorkingTreeEncoding,
+
+    /// <summary>A setting of Git that changes how to exchange with a server, such as "http.proxy" or "remote.origin.mirror".</summary>
+    TransferSetting,
+
+    /// <summary>A remote repository whose configured URL is not encrypted, unless the application accepts it.</summary>
+    UnencryptedTransport,
 }

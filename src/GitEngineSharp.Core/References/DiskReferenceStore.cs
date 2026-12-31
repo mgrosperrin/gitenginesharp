@@ -1,3 +1,5 @@
+using System.Text;
+using GitEngineSharp.Files;
 using GitEngineSharp.Repositories;
 
 namespace GitEngineSharp.References;
@@ -88,6 +90,42 @@ internal sealed class DiskReferenceStore : IReferenceStore
     public IEnumerable<ReflogEntry> ReadLog(GitPath name) =>
         ReferenceFile.Find(_repository.Location, name) is { CanExist: true } file ? Reflog.Read(file) : [];
 
+    /// <inheritdoc/>
+    public string? GetObstacle(GitPath name)
+    {
+        try
+        {
+            return ReferenceFile.Find(_repository.Location, name) is { CanExist: true } ? null : "The name is not possible for a file.";
+        }
+        catch (GitException e)
+        {
+            return e.Message;
+        }
+    }
+
+    /// <summary>
+    /// Writes the references of a new repository in the file "packed-refs", as Git does for a clone: there can be a lot of them.
+    /// </summary>
+    /// <param name="references">Their names, with their IDs and, for annotated tags, the IDs of what is tagged.</param>
+    public void CreatePacked(IEnumerable<(GitPath Name, ObjectId Id, ObjectId? PeeledId)> references)
+    {
+        var path = Packed.GetPath();
+        using var file = new LockFile(path);
+        using (var output = new BufferedStream(file.Content))
+        {
+            output.Write("# pack-refs with: peeled fully-peeled sorted \n"u8);
+            foreach (var (name, id, peeledId) in references.OrderBy(r => r.Name))
+            {
+                output.Write(Encoding.ASCII.GetBytes($"{id} "));
+                output.Write(name.Bytes);
+                output.Write(peeledId is { } peeled && peeled != id ? Encoding.ASCII.GetBytes($"\n^{peeled}\n") : "\n"u8);
+            }
+        }
+
+        _repository.SharedPermissions?.Apply(path + ".lock");
+        file.Commit();
+    }
+
     /// <summary>Changes references. Everything is checked and locked before the first one is changed.</summary>
     /// <exception cref="ArgumentException">A name, an ID or a message is invalid.</exception>
     /// <exception cref="ReferenceChangedException">A reference does not contain what was expected. Nothing was changed.</exception>
@@ -97,10 +135,15 @@ internal sealed class DiskReferenceStore : IReferenceStore
     /// A file cannot be written. As in Git, if this only happens once everything was checked, some references can already be changed.
     /// </exception>
     /// <exception cref="UnauthorizedAccessException">A file cannot be written, with the same consequences.</exception>
-    public void Update(IReadOnlyCollection<ReferenceUpdate> updates, CancellationToken cancellationToken = default)
+    public void Update(IReadOnlyCollection<ReferenceUpdate> updates, CancellationToken cancellationToken = default) =>
+        Update(updates, null, cancellationToken);
+
+    /// <inheritdoc/>
+    public void Update(IReadOnlyCollection<ReferenceUpdate> updates, Action? beforeCommit, CancellationToken cancellationToken)
     {
         using var transaction = new ReferenceTransaction(_repository, this);
         transaction.Prepare(updates, cancellationToken);
+        beforeCommit?.Invoke();
         transaction.Commit();
     }
 }

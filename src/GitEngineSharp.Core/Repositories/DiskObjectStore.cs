@@ -10,7 +10,7 @@ namespace GitEngineSharp.Repositories;
 /// The objects of a repository on the disk, including those that it borrows from others. Several threads can use it, and other programs can
 /// change the repository at the same time.
 /// </summary>
-internal sealed class DiskObjectStore : IObjectStore
+internal sealed class DiskObjectStore : IRepositoryObjects
 {
     /// <summary>As in Git by default.</summary>
     private const long CacheLength = 96 * 1024 * 1024;
@@ -65,6 +65,8 @@ internal sealed class DiskObjectStore : IObjectStore
         }
     }
 
+    public bool IsComplete => false;
+
     public GitObjectType? FindType(ObjectId id) =>
         Find<GitObjectType?>(id, (reader, offset) => reader.ReadType(offset), loose => loose.ReadHeader(id)?.Type);
 
@@ -89,7 +91,15 @@ internal sealed class DiskObjectStore : IObjectStore
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The pack. It must be given to <see cref="Add"/> or disposed of.</returns>
     /// <exception cref="GitInvalidDataException">The pack is malformed or incomplete, or exceeds a limit.</exception>
-    public async ValueTask<DiskReceivedPack> ReceiveAsync(PipeReader input, CancellationToken cancellationToken)
+    public ValueTask<DiskReceivedPack> ReceiveAsync(PipeReader input, CancellationToken cancellationToken) =>
+        ReceiveAsync(input, _limits, (id, token) => ValueTask.FromResult(Read(id, token)), cancellationToken);
+
+    async ValueTask<IReceivedPack> IRepositoryObjects.ReceiveAsync(
+        PipeReader input, long maxLength, ExternalObjectReader findBase, CancellationToken cancellationToken) =>
+        await ReceiveAsync(input, _limits with { MaxPackLength = maxLength }, findBase, cancellationToken).ConfigureAwait(false);
+
+    private async ValueTask<DiskReceivedPack> ReceiveAsync(
+        PipeReader input, PackLimits limits, ExternalObjectReader findBase, CancellationToken cancellationToken)
     {
         if (!Directory.Exists(_packDirectory))
         {
@@ -102,8 +112,7 @@ internal sealed class DiskObjectStore : IObjectStore
         var storage = FilePackStorage.Create(path);
         try
         {
-            var (entries, checksum) = await PackIndexer.ReadAsync(
-                input, storage, Algorithm, (id, token) => ValueTask.FromResult(Read(id, token)), _limits, cancellationToken).ConfigureAwait(false);
+            var (entries, checksum) = await PackIndexer.ReadAsync(input, storage, Algorithm, findBase, limits, cancellationToken).ConfigureAwait(false);
             var content = new ReceivedPack(storage, Algorithm, entries, _limits, _cache);
             return new DiskReceivedPack(_packDirectory, path, storage, entries, checksum, _options, content);
         }
@@ -116,10 +125,53 @@ internal sealed class DiskObjectStore : IObjectStore
     }
 
     /// <summary>Makes the objects of a received pack available, for other programs too.</summary>
-    public void Add(DiskReceivedPack pack)
+    public string? Add(DiskReceivedPack pack, bool isKept = false)
     {
-        pack.Install();
+        var keepPath = pack.Install(isKept);
         _places[0].Packs.Refresh(null);
+        return keepPath;
+    }
+
+    public async ValueTask<IObjectAddition> AddAsync(NewObjects objects, CancellationToken cancellationToken)
+    {
+        var addition = new DiskObjectAddition(_shallowPath, _options.Loose.Permissions);
+        try
+        {
+            if (!objects.NewShallow.SetEquals(objects.OldShallow))
+            {
+                addition.LockShallow(objects.OldShallow, objects.NewShallow, ReadShallow, cancellationToken);
+            }
+
+            foreach (var (pack, needed) in objects.Packs)
+            {
+                using var received = (DiskReceivedPack)pack;
+                if (objects.KeepsPacks
+                    || received.Content.Entries.Keys.Count(id => FindType(id) is null) >= _options.UnpackLimit
+                    || received.HasLargerObject(needed, _limits.MaxContentLength))
+                {
+                    if (Add(received, isKept: true) is { } keepPath)
+                    {
+                        addition.AddKeepFile(keepPath);
+                    }
+
+                    continue;
+                }
+
+                // In this order, what an object needs is most often there before it.
+                foreach (var entry in received.Content.Entries.Values.Where(e => needed.Contains(e.Id)).OrderByDescending(e => e.Offset))
+                {
+                    var (type, content) = received.Content.Reader.Read(entry.Offset, cancellationToken);
+                    await WriteAsync(ObjectSource.FromContent(entry.Id, type, content), cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            return addition;
+        }
+        catch
+        {
+            addition.Dispose();
+            throw;
+        }
     }
 
     public void Dispose()

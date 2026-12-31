@@ -20,6 +20,7 @@ public sealed class GitRemote : IDisposable
     private readonly OperationSupport _transportSupport;
     private readonly IGitTransport? _transport;
     private readonly GitCredentials? _credentials;
+    private readonly string _url;
 
     /// <summary>Prepares the access to a repository. Nothing is sent yet.</summary>
     /// <param name="url">
@@ -37,6 +38,7 @@ public sealed class GitRemote : IDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(url);
         _credentials = credentials;
+        _url = url;
         _transportSupport = new OperationSupport(options ?? new GitRepositoryOptions());
         RemoteUrl.CheckTransport(url, _transportSupport);
         if (_transportSupport.IsSupported)
@@ -50,6 +52,7 @@ public sealed class GitRemote : IDisposable
 
     internal GitRemote(IGitTransport transport, GitCredentials? credentials = null)
     {
+        _url = "";
         _credentials = credentials;
         _transportSupport = new OperationSupport(new GitRepositoryOptions());
         _transport = transport;
@@ -295,25 +298,9 @@ public sealed class GitRemote : IDisposable
     public async Task<GitRepository> CloneAsync(GitFetchOptions? options = null, CancellationToken cancellationToken = default)
     {
         _transportSupport.ThrowIfUnsupported();
-        options ??= new GitFetchOptions();
-        Fetcher.Validate(options);
-        GitRepository? repository = null;
-        try
-        {
-            await OpenFetchAsync(
-                async session =>
-                {
-                    repository = new GitRepository(session.Algorithm);
-                    return await new Fetcher(session, repository, options, isClone: true).RunAsync(cancellationToken).ConfigureAwait(false);
-                },
-                cancellationToken).ConfigureAwait(false);
-            return repository!;
-        }
-        catch
-        {
-            repository?.Dispose();
-            throw;
-        }
+        var settings = FetchSettings.Create(options ?? new GitFetchOptions());
+        return await OpenFetchAsync(
+            session => new Cloner(session, settings).CloneToMemoryAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -336,14 +323,13 @@ public sealed class GitRemote : IDisposable
     {
         _transportSupport.ThrowIfUnsupported();
         ArgumentNullException.ThrowIfNull(repository);
-        options ??= new GitFetchOptions();
-        Fetcher.Validate(options);
+        var settings = FetchSettings.Read(options ?? new GitFetchOptions(), null, repository);
         await repository.ChangeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await OpenFetchAsync(
-                session => new Fetcher(session, repository, options, isClone: false).RunAsync(cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+            var result = await OpenFetchAsync(
+                session => new Fetcher(session, repository, settings, _url).RunAsync(cancellationToken), cancellationToken).ConfigureAwait(false);
+            return new GitFetchResult(result.Updates, result.ReceivedObjectCount, [.. result.ServerMessages.Select(Redact)]);
         }
         finally
         {
@@ -354,15 +340,13 @@ public sealed class GitRemote : IDisposable
     /// <summary>Closes the connections, except those of an <see cref="HttpClient"/> supplied by the application.</summary>
     public void Dispose() => (_transport as IDisposable)?.Dispose();
 
-    private async ValueTask<GitFetchResult> OpenFetchAsync(
-        Func<FetchSession, ValueTask<GitFetchResult>> fetch, CancellationToken cancellationToken)
+    private async ValueTask<T> OpenFetchAsync<T>(Func<FetchSession, ValueTask<T>> fetch, CancellationToken cancellationToken)
     {
         await using var connection = await _transport!.ConnectAsync(GitService.UploadPack, cancellationToken).ConfigureAwait(false);
         try
         {
             var session = await FetchSession.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
-            var result = await fetch(session).ConfigureAwait(false);
-            return new GitFetchResult(result.Updates, result.ReceivedObjectCount, [.. result.ServerMessages.Select(Redact)]);
+            return await fetch(session).ConfigureAwait(false);
         }
         catch (Exception e) when (_credentials?.IsShownBy(e) == true)
         {

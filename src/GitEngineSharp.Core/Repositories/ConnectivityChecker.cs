@@ -6,12 +6,17 @@ namespace GitEngineSharp.Repositories;
 /// <summary>
 /// Checks that nothing is missing before references are changed, as Git does: a server could send an incomplete pack.
 /// </summary>
-/// <param name="store">The objects that are already there, and complete.</param>
+/// <param name="store">The objects that are already there.</param>
 /// <param name="pack">The objects that were received, or null.</param>
 /// <param name="shallow">The commits whose parents are not needed.</param>
-internal sealed class ConnectivityChecker(IObjectStore store, ReceivedPack? pack, IReadOnlySet<ObjectId> shallow)
+/// <param name="isTrusted">Whether nothing that an object of <paramref name="store"/> needs is missing. Otherwise, it is checked too.</param>
+internal sealed class ConnectivityChecker(
+    IObjectStore store, ReceivedPack? pack, IReadOnlySet<ObjectId> shallow, Func<ObjectId, GitObjectType, bool> isTrusted)
 {
     private readonly HashSet<ObjectId> _found = [];
+
+    /// <summary>The objects that were already there, but that are checked.</summary>
+    private readonly HashSet<ObjectId> _old = [];
 
     // Each object is added at most once, whatever the number of its references.
     private readonly Stack<ObjectId> _remaining = [];
@@ -35,7 +40,8 @@ internal sealed class ConnectivityChecker(IObjectStore store, ReceivedPack? pack
             throw new GitInvalidDataException($"The object {id} is of type {type}, not {expected}.");
         }
 
-        if (known is null && _found.Add(id) && type != GitObjectType.Blob)
+        var isNew = known is null ? _found.Add(id) : !_old.Contains(id) && !isTrusted(id, type) && _old.Add(id);
+        if (isNew && type != GitObjectType.Blob)
         {
             _remaining.Push(id);
         }
@@ -56,7 +62,9 @@ internal sealed class ConnectivityChecker(IObjectStore store, ReceivedPack? pack
     {
         while (_remaining.TryPop(out var id))
         {
-            AddDependencies(id, pack!.Reader.Read(pack.Entries[id].Offset, cancellationToken));
+            cancellationToken.ThrowIfCancellationRequested();
+            var value = _found.Contains(id) ? pack!.Reader.Read(pack.Entries[id].Offset, cancellationToken) : store.Read(id, cancellationToken);
+            AddDependencies(id, value ?? throw new GitInvalidDataException($"The object {id} has just disappeared."));
         }
     }
 
