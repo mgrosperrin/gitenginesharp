@@ -1,6 +1,7 @@
 using GitEngineSharp.Diff;
 using GitEngineSharp.Features;
 using GitEngineSharp.History;
+using GitEngineSharp.Merging;
 using GitEngineSharp.Packs;
 using GitEngineSharp.References;
 using GitEngineSharp.Repositories;
@@ -374,6 +375,120 @@ public sealed partial class GitRepository : IDisposable
         return new StatusReader(disk, Objects, References).Read(options ?? new GitStatusOptions(), cancellationToken);
     }
 
+    /// <summary>
+    /// Merges two commits, like "git merge-tree --write-tree". Nothing is written to the repository, and no working tree is needed.
+    /// </summary>
+    /// <param name="oursId">Our commit, or an annotated tag.</param>
+    /// <param name="theirsId">The commit whose changes are added to ours.</param>
+    /// <param name="options">How to merge, or null for the default options of Git.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The merged tree, and the conflicts. A conflict is a result, not an exception.</returns>
+    /// <remarks>
+    /// The common ancestor is found in the history. If there are several ones, they are merged first, as Git does. The attributes "merge" and
+    /// "conflict-marker-size" are read in the ".gitattributes" files of our commit. Files are merged as they are stored: neither line endings nor
+    /// encodings are converted, and the setting "merge.renormalize" has no equivalent.
+    /// </remarks>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// An external program should merge a file, or the repository replaces objects. See <see cref="IsMergeTreesSupported(ObjectId, ObjectId, GitTreeMergeOptions?, CancellationToken)"/>.
+    /// </exception>
+    /// <exception cref="GitTruncatedHistoryException">The history is truncated, and what is missing could change the result.</exception>
+    /// <exception cref="GitException">
+    /// The commits have no common ancestor and the options do not allow it, an ID does not designate a commit, an object is corrupted, a directory
+    /// to write contains a dangerous name, or there are millions of changes.
+    /// </exception>
+    public GitTreeMerge MergeTrees(
+        ObjectId oursId, ObjectId theirsId, GitTreeMergeOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        CheckHistory().ThrowIfUnsupported();
+        return CommitMerger.Merge(this, oursId, theirsId, options ?? new GitTreeMergeOptions(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Merges two versions whose common ancestor is given, like "git merge-tree --write-tree --merge-base". This is how to apply to a version the
+    /// changes between two others: with the parent of a commit as the common ancestor and this commit as their version, its changes are applied
+    /// to ours, as "git cherry-pick" does.
+    /// </summary>
+    /// <param name="baseId">The common ancestor: a commit, an annotated tag or a tree, or null for an empty directory.</param>
+    /// <param name="oursId">Our version: a commit, an annotated tag or a tree.</param>
+    /// <param name="theirsId">The version whose changes are added to ours.</param>
+    /// <param name="options">How to merge, or null for the default options of Git.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The merged tree, and the conflicts. A conflict is a result, not an exception.</returns>
+    /// <remarks>See the other method for the attributes and the conversions. The history is not read.</remarks>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// An external program should merge a file, or the repository replaces objects. See
+    /// <see cref="IsMergeTreesSupported(ObjectId?, ObjectId, ObjectId, GitTreeMergeOptions?, CancellationToken)"/>.
+    /// </exception>
+    /// <exception cref="GitException">
+    /// An ID designates a file, an object is corrupted, a directory to write contains a dangerous name, or there are millions of changes.
+    /// </exception>
+    public GitTreeMerge MergeTrees(
+        ObjectId? baseId,
+        ObjectId oursId,
+        ObjectId theirsId,
+        GitTreeMergeOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        CheckHistory().ThrowIfUnsupported();
+        return CommitMerger.Merge(this, baseId, oursId, theirsId, options ?? new GitTreeMergeOptions(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether <see cref="MergeTrees(ObjectId, ObjectId, GitTreeMergeOptions?, CancellationToken)"/> can merge two commits. False if a file that must
+    /// be merged has an external driver in the ".gitattributes" files of our commit, unless
+    /// <see cref="GitRepositoryOptions.ExternalDiffAndMergeDrivers"/> ignores it.
+    /// </summary>
+    /// <param name="oursId">Our commit.</param>
+    /// <param name="theirsId">The commit whose changes would be added to ours.</param>
+    /// <param name="options">How to merge.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>Whether nothing unsupported prevents it. Other obstacles, such as a missing object, are not reported.</returns>
+    /// <remarks>
+    /// Only the merge itself tells which files must be merged: this takes as much time. If the result is needed anyway, call the merge directly,
+    /// since it changes nothing.
+    /// </remarks>
+    public bool IsMergeTreesSupported(
+        ObjectId oursId, ObjectId theirsId, GitTreeMergeOptions? options = null, CancellationToken cancellationToken = default) =>
+        IsSupported(() => MergeTrees(oursId, theirsId, options, cancellationToken));
+
+    /// <summary>
+    /// Whether <see cref="MergeTrees(ObjectId?, ObjectId, ObjectId, GitTreeMergeOptions?, CancellationToken)"/> can merge two versions. See the other
+    /// method for the details.
+    /// </summary>
+    /// <param name="baseId">The common ancestor.</param>
+    /// <param name="oursId">Our version.</param>
+    /// <param name="theirsId">The version whose changes would be added to ours.</param>
+    /// <param name="options">How to merge.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>Whether nothing unsupported prevents it. Other obstacles, such as a missing object, are not reported.</returns>
+    public bool IsMergeTreesSupported(
+        ObjectId? baseId,
+        ObjectId oursId,
+        ObjectId theirsId,
+        GitTreeMergeOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        IsSupported(() => MergeTrees(baseId, oursId, theirsId, options, cancellationToken));
+
+    private static bool IsSupported(Action operation)
+    {
+        try
+        {
+            operation();
+            return true;
+        }
+        catch (GitFeatureNotSupportedException)
+        {
+            return false;
+        }
+        catch (GitException)
+        {
+            // The operation will report it.
+            return true;
+        }
+    }
+
     /// <summary>Closes the files and releases the memory. The repository must no longer be used.</summary>
     public void Dispose()
     {
@@ -386,7 +501,10 @@ public sealed partial class GitRepository : IDisposable
     /// <exception cref="GitInvalidDataException">The object is corrupted.</exception>
     internal long ReadLength(ObjectId id) => Objects.FindLength(id) ?? throw new GitObjectNotFoundException(id);
 
-    private ObjectId? FindTree(ObjectId? id, CancellationToken cancellationToken)
+    /// <summary>Finds the tree that an ID designates, whether directly or through a commit or a tag. Null is an empty directory.</summary>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitException">The ID designates a file, or an object is corrupted.</exception>
+    internal ObjectId? FindTree(ObjectId? id, CancellationToken cancellationToken)
     {
         if (id is not { } given)
         {

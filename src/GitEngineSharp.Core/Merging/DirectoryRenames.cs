@@ -24,7 +24,6 @@ internal sealed class DirectoryRenames
         var ourDestinations = FindDestinations(ours, theirs);
         var theirDestinations = FindDestinations(theirs, ours);
 
-        // As observed in Git, what is inside such a directory is looked at too, on both sides.
         var parents = ourDestinations.Union(theirDestinations).ToHashSet();
         var ourRenames = Decide(CountVotes(ours, ourDestinations, parents, cancellationToken));
         var theirRenames = Decide(CountVotes(theirs, theirDestinations, parents, cancellationToken));
@@ -35,11 +34,13 @@ internal sealed class DirectoryRenames
         }
 
         return (ourRenames, theirRenames);
-
-        // The directories that a side no longer has, and to which the other one has added files: only these must be known.
-        static HashSet<GitPath> FindDestinations(MergeSideChanges side, MergeSideChanges other) =>
-            [.. other.AddedPaths.Select(p => p.GetDirectory()).Where(side.RemovedDirectories.Contains)];
     }
+
+    /// <summary>
+    /// Finds the directories for which the renames of files must be known. As observed in Git, what is inside is looked at too, on both sides.
+    /// </summary>
+    public static IReadOnlySet<GitPath> FindConcerned(MergeSideChanges ours, MergeSideChanges theirs) =>
+        FindDestinations(ours, theirs).Union(FindDestinations(theirs, ours)).ToHashSet();
 
     /// <summary>Whether a directory was renamed.</summary>
     public bool Contains(GitPath directory) => _newDirectories.ContainsKey(directory);
@@ -59,6 +60,10 @@ internal sealed class DirectoryRenames
 
         return null;
     }
+
+    /// <summary>The directories that a side no longer has, and to which the other one has added files: only these must be known.</summary>
+    private static HashSet<GitPath> FindDestinations(MergeSideChanges side, MergeSideChanges other) =>
+        [.. other.AddedPaths.Select(p => p.GetDirectory()).Where(side.RemovedDirectories.Contains)];
 
     /// <summary>Each renamed file votes for the new place of its directory, and sometimes of those above.</summary>
     /// <returns>For each old and new directory, the number of files.</returns>
@@ -110,12 +115,13 @@ internal sealed class DirectoryRenames
     /// The moves that explain that of a directory: if "a/b/c" became "x/b/c", then "a/b" became "x/b", and "a" became "x". The names that
     /// are the same at the end are removed one by one.
     /// </summary>
-    private static IEnumerable<(GitPath Old, GitPath New)> GetMovesAbove(GitPath oldDirectory, GitPath newDirectory) =>
+    public static IEnumerable<(GitPath Old, GitPath New)> GetMovesAbove(GitPath oldDirectory, GitPath newDirectory) =>
         GetSelfAndAbove(oldDirectory).Zip(GetSelfAndAbove(newDirectory))
             .TakeWhile(m => m.First.GetName() == m.Second.GetName())
             .Select(m => (m.First.GetDirectory(), m.Second.GetDirectory()));
 
-    private static IEnumerable<GitPath> GetSelfAndAbove(GitPath directory)
+    /// <summary>Lists a directory and those that contain it, except the root.</summary>
+    public static IEnumerable<GitPath> GetSelfAndAbove(GitPath directory)
     {
         for (; !directory.IsEmpty; directory = directory.GetDirectory())
         {

@@ -23,18 +23,28 @@ internal sealed class TreeSample : IDisposable
     public GitRepository Repository { get; }
 
     /// <summary>Creates trees that are complete: each of them gives all its files.</summary>
-    public ObjectId[] Create(IEnumerable<IReadOnlyDictionary<string, TestFile>> trees)
+    public ObjectId[] Create(IEnumerable<IReadOnlyDictionary<string, TestFile>> trees) => Create(trees.Select(t => new TestCommit(t)));
+
+    /// <summary>Creates commits, each of them one second after the previous one.</summary>
+    public ObjectId[] Create(IEnumerable<TestCommit> commits)
     {
         using var stream = new MemoryStream();
         var count = 0;
-        foreach (var tree in trees)
+        foreach (var (tree, parents) in commits)
         {
-            Write($"reset refs/heads/all\ncommit refs/heads/all\nmark :{++count}\ncommitter A <a@x> 1700000000 +0000\ndata 1\nm\ndeleteall\n");
+            Write($"reset refs/heads/all\ncommit refs/heads/all\nmark :{++count}\ncommitter A <a@x> {1700000000 + count} +0000\ndata 1\nm\n");
+            for (var i = 0; i < parents.Length; i++)
+            {
+                Write($"{(i == 0 ? "from" : "merge")} :{parents[i] + 1}\n");
+            }
+
+            Write("deleteall\n");
             foreach (var (path, (mode, content)) in tree)
             {
                 if (mode == "160000")
                 {
-                    Write($"M {mode} {Encoding.Latin1.GetString(content)} {path}\n");
+                    var length = Repository.HashAlgorithm == GitHashAlgorithm.Sha1 ? 40 : 64;
+                    Write($"M {mode} {Encoding.Latin1.GetString(content).PadRight(length, '0')} {path}\n");
                     continue;
                 }
 
@@ -109,3 +119,8 @@ internal sealed record TestFile(string Mode, byte[] Content)
 {
     public static implicit operator TestFile(string content) => new("100644", Encoding.UTF8.GetBytes(content));
 }
+
+/// <summary>A commit to create.</summary>
+/// <param name="Files">All its files.</param>
+/// <param name="Parents">The positions of its parents among the created commits.</param>
+internal sealed record TestCommit(IReadOnlyDictionary<string, TestFile> Files, params int[] Parents);
