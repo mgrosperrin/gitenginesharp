@@ -1,16 +1,16 @@
-## Résultat
+## Result
 
-<!-- Ce qui change pour l'utilisateur de la bibliothèque. -->
+<!-- What changes for users of the library. -->
 
 Closes #
 
-## Vérifications
+## Checks
 
-- [ ] Tests ajoutés, y compris croisés avec Git si le format ou le comportement est concerné
-- [ ] Fonctions non prises en charge : erreur, propriété et option prévues
-- [ ] Aucun code copié ou transposé depuis Git
-- [ ] `docs/plan.md` à jour si une décision change
+- [ ] Tests added, including cross-checks with Git if a format or behavior is involved
+- [ ] Unsupported features: error, property and option provided
+- [ ] No code copied or transposed from Git
+- [ ] `docs/plan.md` updated if a decision changes
 
-## Points d'attention
+## Points of attention
 
-<!-- Choix discutables, limites connues, écarts avec l'issue. -->
+<!-- Debatable choices, known limits, differences from the issue. -->

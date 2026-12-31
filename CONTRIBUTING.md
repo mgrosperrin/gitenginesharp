@@ -1,11 +1,11 @@
-# Contribuer à GitEngineSharp
+# Contributing to GitEngineSharp
 
-Les règles du projet (branches, pull requests, code, tests) sont dans [`AGENTS.md`](AGENTS.md). Elles valent pour tout le monde, humain ou agent.
+The project rules (language, branches, pull requests, code, tests) are in [`AGENTS.md`](AGENTS.md). They apply to everyone, human or agent.
 
-## Origine du code
+## Origin of the code
 
-Git est sous GPLv2 et GitEngineSharp sous MIT. Ne proposez pas de code copié ou traduit depuis Git, ni depuis un projet dont la licence n'est pas compatible avec MIT. Appuyez-vous sur les spécifications publiques et sur le comportement observé.
+Git is under GPLv2 and GitEngineSharp under MIT. Do not submit code copied or translated from Git, or from any project whose license is not compatible with MIT. Rely on public specifications and observed behavior.
 
-## Sécurité
+## Security
 
-Ne signalez pas une faille dans une issue publique. Utilisez **Report a vulnerability** dans l'onglet de sécurité du dépôt.
+Do not report a vulnerability in a public issue. Use **Report a vulnerability** in the repository's security tab.
