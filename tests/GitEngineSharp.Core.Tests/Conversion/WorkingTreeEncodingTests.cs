@@ -14,6 +14,7 @@ public sealed class WorkingTreeEncodingTests : IDisposable
         "ASCII", "us-ascii", "latin1", "ISO-8859-1", "ISO-8859-2", "ISO-8859-3", "ISO-8859-4", "ISO-8859-5", "ISO-8859-6", "ISO-8859-9", "ISO-8859-13",
         "ISO8859-15", "KOI8-R", "IBM437", "CP737", "CP775", "CP850", "CP852", "CP855", "CP857", "CP858", "CP860", "CP861", "CP862", "CP863", "CP865",
         "CP866", "CP869", "CP874", "CP1250", "WINDOWS-1251", "cp1252", "CP1253", "CP1254", "CP1256", "CP1257", "CP932", "GBK", "CP936", "CP949",
+        "IBM775", "ibm874", "WINDOWS-874", "WINDOWS-936", "windows-1257",
     ];
 
     // The library that Git uses to convert contents depends on the system. Rare cases are only compared with the one of Linux.
@@ -151,6 +152,13 @@ public sealed class WorkingTreeEncodingTests : IDisposable
     [InlineData("GB18030")]
     [InlineData("CP1255")]
     [InlineData("CP65001")]
+    [InlineData("IBM932")]
+    [InlineData("IBM936")]
+    [InlineData("IBM1252")]
+    [InlineData("IBM737")]
+    [InlineData("WINDOWS-437")]
+    [InlineData("WINDOWS-932")]
+    [InlineData("WINDOWS-949")]
     [InlineData("CP")]
     [InlineData("ISO-8859-7")]
     [InlineData("ISO-8859-+1")]
@@ -159,6 +167,15 @@ public sealed class WorkingTreeEncodingTests : IDisposable
     [InlineData("\u0131bm437")]
     [InlineData("x\0")]
     public void Other_encodings_are_not_available(string name) => Assert.Null(WorkingTreeEncoding.Find(name));
+
+    [Fact]
+    public void Second_code_of_a_character_is_refused()
+    {
+        var encoding = WorkingTreeEncoding.Find("CP932")!;
+
+        Assert.Equal("\u2252"u8, encoding.ToRepository(new byte[] { 0x81, 0xE0 }).Span);
+        Assert.Throws<GitInvalidDataException>(() => encoding.ToRepository(new byte[] { 0x87, 0x90 }));
+    }
 
     [Theory]
     [InlineData("UTF-8", true)]

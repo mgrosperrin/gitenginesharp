@@ -10,19 +10,23 @@ namespace GitEngineSharp.Conversion;
 /// <remarks>
 /// Git uses the "iconv" library. Only the encodings for which .NET gives the same result are available. This excludes SHIFT-JIS, EUC-JP,
 /// EUC-KR, BIG5, GB2312 and GB18030, of which .NET has variants: the same file would otherwise not have the same ID as with Git.
-/// In CP932, the few characters that have two codes are only accepted with the usual one.
+/// In CP932, 398 sequences of bytes are second codes of characters that have another one: .NET refuses them, and so does this class.
 /// </remarks>
 internal sealed class WorkingTreeEncoding
 {
     private const int BufferSize = 64 * 1024;
     private const int JapaneseCodePage = 932;
 
-    // Code pages that are the same as in "iconv". They have several names.
+    // Code pages that are the same as in "iconv", under the names "CP...".
     private static readonly HashSet<int> CodePages =
     [
         437, 737, 775, 850, 852, 855, 857, 858, 860, 861, 862, 863, 865, 866, 869, 874, 932, 936, 949,
         1250, 1251, 1252, 1253, 1254, 1256, 1257,
     ];
+
+    // Those that "iconv" also knows under other names. Its "IBM932" is not CP932.
+    private static readonly HashSet<int> IbmCodePages = [437, 775, 850, 852, 855, 857, 858, 860, 861, 862, 863, 865, 866, 869, 874];
+    private static readonly HashSet<int> WindowsCodePages = [874, 936, 1250, 1251, 1252, 1253, 1254, 1256, 1257];
 
     private static readonly HashSet<int> IsoParts = [1, 2, 3, 4, 5, 6, 9, 13, 15];
 
@@ -189,11 +193,11 @@ internal sealed class WorkingTreeEncoding
             }
         }
 
-        foreach (var prefix in new[] { "CP", "WINDOWS-", "IBM" })
+        foreach (var (prefix, codePages) in new[] { ("CP", CodePages), ("WINDOWS-", WindowsCodePages), ("IBM", IbmCodePages) })
         {
             if (name.StartsWith(prefix, StringComparison.Ordinal))
             {
-                return GetNumber(prefix) is { } codePage && CodePages.Contains(codePage) ? codePage : null;
+                return GetNumber(prefix) is { } codePage && codePages.Contains(codePage) ? codePage : null;
             }
         }
 

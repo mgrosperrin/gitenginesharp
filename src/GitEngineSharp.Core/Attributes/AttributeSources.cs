@@ -1,4 +1,5 @@
 using GitEngineSharp.Configuration;
+using GitEngineSharp.Files;
 
 namespace GitEngineSharp.Attributes;
 
@@ -55,20 +56,35 @@ internal sealed record AttributeSources
     {
         try
         {
-            var file = new FileInfo(path);
-            if (!followsLinks && file.LinkTarget is not null)
+            const string NullDevice = "/dev/null";
+            if (path == NullDevice)
+            {
+                return null;
+            }
+
+            // Fails if there is no file or if the access is denied.
+            File.GetAttributes(path);
+            if (!followsLinks && new FileInfo(path).LinkTarget is not null)
             {
                 Warn("it is a symbolic link");
                 return null;
             }
 
-            if (file.Exists && file.Length >= AttributeFile.MaxLength)
+            // A pipe, on which a program could wait forever, or a device has a length of 0.
+            var file = new FileInfo(followsLinks ? RealPath.Resolve(path) : path);
+            if (!file.Exists || (file.Length == 0 && !FileOwner.IsOrdinaryFile(file.FullName)))
             {
-                Warn("it is too large");
+                Warn("it is not an ordinary file");
                 return null;
             }
 
-            return new AttributeContent(File.ReadAllBytes(path), IsObject: false);
+            if (ReadBounded(file.FullName) is { } content)
+            {
+                return new AttributeContent(content, IsObject: false);
+            }
+
+            Warn("it is too large");
+            return null;
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -81,5 +97,25 @@ internal sealed record AttributeSources
         }
 
         void Warn(string reason) => warn?.Invoke($"The attributes file '{UntrustedText.Neutralize(path)}' is ignored, because {reason}.");
+    }
+
+    /// <summary>Reads a file, or returns null if it is too large for Git. Its size can change in the meantime.</summary>
+    private static byte[]? ReadBounded(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var content = new MemoryStream();
+        var buffer = new byte[4096];
+        int read;
+        while (file.Length < AttributeFile.MaxLength && (read = file.Read(buffer)) > 0)
+        {
+            if (content.Length + read >= AttributeFile.MaxLength)
+            {
+                return null;
+            }
+
+            content.Write(buffer.AsSpan(0, read));
+        }
+
+        return file.Length < AttributeFile.MaxLength ? content.ToArray() : null;
     }
 }

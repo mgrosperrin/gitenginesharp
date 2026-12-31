@@ -261,6 +261,27 @@ public sealed class GitTreeBuilderFilterTests : IDisposable
         Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
     }
 
+    [Fact]
+    public void Removing_files_does_not_read_the_attributes_again()
+    {
+        var builder = new GitTreeBuilder();
+        Add(builder, ".gitattributes", string.Concat(Enumerable.Range(0, 100_000).Select(i => $"/a{i} filter=lfs\n")));
+        var time = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 1000; i++)
+        {
+            Add(builder, "b/f", "x");
+            Assert.True(builder.Remove("b/f"));
+        }
+
+        Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(15));
+
+        // A directory can contain attributes files.
+        Add(builder, "b/.gitattributes", "* filter=other\n.gitattributes -filter");
+        Assert.False(builder.IsAddFileSupported("b/f"));
+        Assert.True(builder.Remove("b"));
+        Assert.True(builder.IsAddFileSupported("b/f"));
+    }
+
     private static ObjectId Add(GitTreeBuilder builder, string path, string content) => builder.AddFile(path, Encoding.UTF8.GetBytes(content));
 
     private async Task<(GitRepository Repository, ObjectId Commit)> CommitAsync(params (string Path, string Content)[] files)

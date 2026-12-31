@@ -158,6 +158,60 @@ public sealed class AttributeReaderTests : IDisposable
         Assert.Empty(_git.Git("check-attr", "-a", "f"));
     }
 
+    [Fact]
+    public void Only_ordinary_files_are_read()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var pipe = Path.Join(_git.Root, "pipe");
+        using (var process = System.Diagnostics.Process.Start("mkfifo", pipe))
+        {
+            process.WaitForExit();
+        }
+
+        var zero = Path.Join(_git.Root, "zero");
+        File.CreateSymbolicLink(zero, "/dev/zero");
+        var linkToPipe = Path.Join(_git.Root, "link-to-pipe");
+        File.CreateSymbolicLink(linkToPipe, pipe);
+        foreach (var path in new[] { pipe, linkToPipe, zero, _git.Path })
+        {
+            _warnings.Clear();
+            Assert.Null(AttributeSources.ReadFile(path, followsLinks: true, _warnings.Add));
+            Assert.Contains("not an ordinary file", Assert.Single(_warnings), StringComparison.Ordinal);
+        }
+
+        _warnings.Clear();
+        Assert.Null(AttributeSources.ReadFile(pipe, followsLinks: false, _warnings.Add));
+        Assert.Single(_warnings);
+
+        // The usual ways to have no file are not reported.
+        _warnings.Clear();
+        Assert.Null(AttributeSources.ReadFile("/dev/null", followsLinks: true, _warnings.Add));
+        Assert.Null(AttributeSources.ReadFile(Path.Join(_git.Root, "missing"), followsLinks: true, _warnings.Add));
+        Assert.Empty(_warnings);
+
+        Write("target", "* x");
+        var link = Path.Join(_git.Root, "link");
+        File.CreateSymbolicLink(link, Path.Join(_git.Path, "target"));
+        Assert.Equal("* x"u8, AttributeSources.ReadFile(link, followsLinks: true, _warnings.Add)!.Value.Bytes.Span);
+    }
+
+    [Fact]
+    public void Too_large_file_is_ignored()
+    {
+        var path = Path.Join(_git.Root, "large");
+        using (var file = File.Create(path))
+        {
+            file.SetLength(AttributeFile.MaxLength);
+        }
+
+        Assert.Null(AttributeSources.ReadFile(path, followsLinks: true, _warnings.Add));
+        Assert.Contains("too large", Assert.Single(_warnings), StringComparison.Ordinal);
+    }
+
     private static string CreateFile(Random random)
     {
         string[] pieces = ["a", "b", "A", "B", "ab", "*", "**", "?", "/", "/", "/", "[ab]", "[!a]", "[a-b]", "\\a", ".x", "**/", "/**", "!", "\"", " "];

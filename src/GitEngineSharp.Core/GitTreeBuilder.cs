@@ -194,6 +194,12 @@ public sealed class GitTreeBuilder
                 }
             }
 
+            var (parent, lastName) = parents[^1];
+            if (parent.Children[lastName].Mode == GitFileMode.Directory || AttributeReader.IsAttributesFile(path))
+            {
+                _attributes = null;
+            }
+
             // Git has no empty directory, except the root.
             for (var i = parents.Count - 1; i >= 0; i--)
             {
@@ -205,7 +211,6 @@ public sealed class GitTreeBuilder
                 parents[i].Directory.IsChanged = true;
             }
 
-            _attributes = null;
             return true;
         }
     }
