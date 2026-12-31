@@ -417,7 +417,9 @@ public class HttpTransportTests
             context.Abort();
         });
 
-        await Assert.ThrowsAnyAsync<IOException>(() => ExchangeAsync(server));
+        // The type depends on whether the start of the answer was read before the end of the connection.
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => ExchangeAsync(server));
+        Assert.True(error is IOException or HttpRequestException, error.ToString());
     }
 
     [Fact]
