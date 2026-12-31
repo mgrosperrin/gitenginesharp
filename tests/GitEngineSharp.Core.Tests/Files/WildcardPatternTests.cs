@@ -46,6 +46,8 @@ public class WildcardPatternTests
     }
 
     [Theory]
+    [InlineData("a[[:space:]]", "a\n", true, true)]
+    [InlineData("a[[:space:]]", "a\v", false, false)]
     [InlineData("a*b", "a/b", false, true)]
     [InlineData("a?b", "a/b", false, true)]
     [InlineData("A[B-C]", "ab", true, true)]

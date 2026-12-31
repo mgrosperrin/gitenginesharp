@@ -78,7 +78,7 @@ public sealed class IgnoreDirectoryTests : IDisposable
     [InlineData("a/\nb\n", "a", "b", "d/a/c", "d/b/c")]
     [InlineData("d/a\n/b\nc/\n", "a", "b", "d/a", "e/d/a", "d/b", "e/c/a", "c")]
     [InlineData("**/a\nd/**\ne/**/b\n**/f/c\n**\n!**/b\n", "a", "b", "d/a", "d/e/b", "e/b", "e/d/f/b", "e/f/c", "f/c")]
-    [InlineData("a/**/**/**/b\n**/**/c\nd[[:space:]]\n", "a/b", "a/d/e/b", "b", "c", "e/f/c", "d ", "d\v")]
+    [InlineData("a/**/**/**/b\n**/**/c\n", "a/b", "a/d/e/b", "b", "c", "e/f/c")]
     [InlineData("a**b\nd/a**b\n?***/c\n", "acb", "e/acb", "d/a/b", "d/acb", "d/e/c", "de/c")]
     [InlineData("[a-c].x\n[!a].y\n[[:upper:]]z\n?/q\nd[/]p\n[a\nr\\\n", "a.x", "d.x", "a.y", "b.y", "Az", "bz", "d/q", "dd/q", "d/p", "[a", "r")]
     [InlineData("ABC\n*.TXT\nD/A\nB*C\n\\E\n[F-G]\n[H]\n\\Éa\n", "abc", "a.txt", "d/a", "bxc", "e", "f", "h", "éa")]
