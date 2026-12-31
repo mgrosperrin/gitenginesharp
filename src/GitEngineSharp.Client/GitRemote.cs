@@ -1,8 +1,8 @@
-using System.Net;
 using GitEngineSharp.Features;
 using GitEngineSharp.Fetching;
 using GitEngineSharp.Objects;
 using GitEngineSharp.Protocol;
+using GitEngineSharp.Pushing;
 using GitEngineSharp.References;
 using GitEngineSharp.Remotes;
 using GitEngineSharp.Repositories;
@@ -20,6 +20,7 @@ public sealed class GitRemote : IDisposable
 
     private readonly RemoteEndpoint _fetch;
     private readonly RemoteEndpoint _push;
+    private readonly Pusher _pusher;
 
     /// <summary>The repository whose configuration gave the URLs, or null.</summary>
     private readonly GitRepository? _repository;
@@ -40,16 +41,18 @@ public sealed class GitRemote : IDisposable
     {
         _fetch = RemoteEndpoint.FromUrl(url, credentials, options ?? new GitRepositoryOptions(), httpOptions ?? new GitHttpOptions());
         _push = _fetch;
+        _pusher = new Pusher(_push);
     }
 
     internal GitRemote(IGitTransport transport, GitCredentials? credentials = null)
     {
         _fetch = RemoteEndpoint.FromTransport(transport, credentials);
         _push = _fetch;
+        _pusher = new Pusher(_push);
     }
 
     private GitRemote(GitRepository repository, string name, string pushName, RemoteEndpoint fetch, RemoteEndpoint push) =>
-        (_repository, Name, PushName, _fetch, _push) = (repository, name, pushName, fetch, push);
+        (_repository, Name, PushName, _fetch, _push, _pusher) = (repository, name, pushName, fetch, push, new Pusher(push));
 
     /// <summary>The name of the server in the configuration of the repository, or null if <see cref="Open"/> was not used.</summary>
     public string? Name { get; }
@@ -66,7 +69,7 @@ public sealed class GitRemote : IDisposable
     /// <summary>Whether <see cref="GetBranchAsync"/> can work with this URL. If false, it always fails. No network access.</summary>
     public bool IsGetBranchSupported => IsSupported(_push, () => CheckPush(null));
 
-    /// <summary>Whether <see cref="PushAsync"/> can work with this URL. If false, it always fails. No network access.</summary>
+    /// <summary>Whether <see cref="PushAsync(GitCommit, GitTreeSnapshot, GitBranchTip, CancellationToken)"/> can work with this URL. If false, it always fails. No network access.</summary>
     public bool IsPushSupported => IsSupported(_push, () => CheckPush(null));
 
     /// <summary>
@@ -159,7 +162,7 @@ public sealed class GitRemote : IDisposable
     /// <summary>Reads the state of a branch, in order to push to it. The credentials must allow pushing.</summary>
     /// <param name="branchName">The short name of the branch, such as "main". It does not need to exist.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
-    /// <returns>The state of the branch, to give to <see cref="PushAsync"/>.</returns>
+    /// <returns>The state of the branch, to give to <see cref="PushAsync(GitCommit, GitTreeSnapshot, GitBranchTip, CancellationToken)"/>.</returns>
     /// <exception cref="ArgumentException">The name is not valid for a branch.</exception>
     /// <exception cref="GitFeatureNotSupportedException">The transport is not supported.</exception>
     /// <exception cref="GitException">The server refused the request or gave an invalid answer.</exception>
@@ -169,7 +172,7 @@ public sealed class GitRemote : IDisposable
     {
         CheckPush(null).ThrowIfUnsupported();
         var name = ReferenceNameRules.GetBranchName(branchName);
-        var (id, algorithm) = await ReadReferenceAsync(name, cancellationToken).ConfigureAwait(false);
+        var (id, algorithm) = await _pusher.ReadReferenceAsync(name, cancellationToken).ConfigureAwait(false);
         return new GitBranchTip(branchName, name, id, algorithm);
     }
 
@@ -212,9 +215,69 @@ public sealed class GitRemote : IDisposable
                 "The last commit of the branch is not a parent of the commit: the history of the branch would be lost.", nameof(commit));
         }
 
-        return await UpdateAsync(
+        return await _pusher.UpdateAsync(
             branch.ReferenceName, branch.CommitId, commit.Id, [ObjectSource.FromObject(commit), .. tree.Objects], MovedReason, cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Pushes a branch of a repository, with all the commits that the server lacks, like "git push". The local reference that follows the
+    /// branch, such as "refs/remotes/origin/main", changes too.
+    /// </summary>
+    /// <param name="repository">The repository, on the disk or in memory.</param>
+    /// <param name="branchName">The short name of the branch in the repository, such as "main".</param>
+    /// <param name="options">
+    /// What to change on the server, or null to add commits to the branch of the same name, which is created if it does not exist.
+    /// </param>
+    /// <param name="cancellationToken">
+    /// Cancels the operation. Once everything has been sent, this gives a <see cref="GitPushOutcomeUnknownException"/>.
+    /// </param>
+    /// <returns>
+    /// What the server did. If its branch has commits that the local one lacks, or another value than
+    /// <see cref="GitPushOptions.ReplacedCommitId"/>, it is left as it is: the status is <see cref="GitPushStatus.ReferenceMoved"/>.
+    /// </returns>
+    /// <remarks>"push.default" and the server branch that the local one follows have no effect: the name is always the one given.</remarks>
+    /// <exception cref="ArgumentException">A name is not valid, or an ID is null.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// The transport is not supported, or Git would do something else because of a hook or of the configuration.
+    /// </exception>
+    /// <exception cref="GitTruncatedHistoryException">
+    /// The history of the repository is truncated, and what it lacks is necessary. Nothing was sent.
+    /// </exception>
+    /// <exception cref="GitPushOutcomeUnknownException">Everything was sent, but the result is unknown.</exception>
+    /// <exception cref="GitException">
+    /// For any other type, the branch does not exist in the repository, an object is missing or the server refused the request. The branch
+    /// of the server was not changed.
+    /// </exception>
+    /// <exception cref="HttpRequestException">The connection failed before the end of the sending. The branch was not changed.</exception>
+    /// <exception cref="IOException">The connection was lost before the sending, or a file cannot be read. The branch was not changed.</exception>
+    public async Task<GitPushResult> PushAsync(
+        GitRepository repository, string branchName, GitPushOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(repository);
+        options ??= new GitPushOptions();
+        var remoteName = options.RemoteName ?? PushName;
+        var support = CheckPush(repository, remoteName);
+        var key = $"remote.{remoteName ?? FetchSettings.DefaultRemoteName}.push";
+        if (options.RemoteBranchName is null && repository.Configuration?.GetAll(key).Count > 0)
+        {
+            support.Require(
+                GitFeature.TransferSetting,
+                $"the configuration '{UntrustedText.Neutralize(key)}'",
+                $"Set {nameof(GitPushOptions)}.{nameof(GitPushOptions.RemoteBranchName)}.");
+        }
+
+        support.ThrowIfUnsupported();
+        var name = ReferenceNameRules.GetBranchName(branchName);
+        var target = options.RemoteBranchName is { } other ? ReferenceNameRules.GetBranchName(other) : name;
+        if (options.ReplacedCommitId is { } replaced && (replaced.IsNull || replaced.Algorithm != repository.HashAlgorithm))
+        {
+            throw new ArgumentException("The commit to replace is null or uses another hash algorithm than the repository.", nameof(options));
+        }
+
+        var settings = FetchSettings.Read(new GitFetchOptions(), remoteName, repository);
+        return await new RepositoryPush(_pusher, repository, name, target, options.ReplacedCommitId, settings)
+            .RunAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -245,7 +308,7 @@ public sealed class GitRemote : IDisposable
     {
         CheckPush(null).ThrowIfUnsupported();
         Validate(commit, tree, branch);
-        return UpdateAsync(
+        return _pusher.UpdateAsync(
             branch.ReferenceName, branch.CommitId, commit.Id, [ObjectSource.FromObject(commit), .. tree.Objects], MovedReason, cancellationToken);
     }
 
@@ -274,7 +337,7 @@ public sealed class GitRemote : IDisposable
         ArgumentNullException.ThrowIfNull(branch);
         return commitId.IsNull || commitId.Algorithm != branch.HashAlgorithm
             ? throw new ArgumentException("The ID is null or uses another hash algorithm than the repository.", nameof(commitId))
-            : UpdateAsync(branch.ReferenceName, branch.CommitId, commitId, [], MovedReason, cancellationToken);
+            : _pusher.UpdateAsync(branch.ReferenceName, branch.CommitId, commitId, [], MovedReason, cancellationToken);
     }
 
     /// <summary>Creates a lightweight tag on the server: a name for a commit that the server already has.</summary>
@@ -299,7 +362,7 @@ public sealed class GitRemote : IDisposable
         var fullName = ReferenceNameRules.GetTagName(name);
         return targetId.IsNull
             ? throw new ArgumentException("The ID is null.", nameof(targetId))
-            : UpdateAsync(fullName, null, targetId, [], TagExistsReason, cancellationToken);
+            : _pusher.UpdateAsync(fullName, null, targetId, [], TagExistsReason, cancellationToken);
     }
 
     /// <summary>Sends an annotated tag, whose name is <see cref="GitTag.Name"/>. The server must already have what it designates.</summary>
@@ -321,7 +384,7 @@ public sealed class GitRemote : IDisposable
     {
         CheckPush(null).ThrowIfUnsupported();
         ArgumentNullException.ThrowIfNull(tag);
-        return UpdateAsync(
+        return _pusher.UpdateAsync(
             ReferenceNameRules.GetTagName(tag.Name), null, tag.Id, [ObjectSource.FromObject(tag)], TagExistsReason, cancellationToken);
     }
 
@@ -350,7 +413,7 @@ public sealed class GitRemote : IDisposable
         var fullName = ReferenceNameRules.GetTagName(name);
         return expectedId.IsNull
             ? throw new ArgumentException("The ID is null.", nameof(expectedId))
-            : UpdateAsync(fullName, expectedId, null, [], "The tag has another value than expected.", cancellationToken);
+            : _pusher.UpdateAsync(fullName, expectedId, null, [], "The tag has another value than expected.", cancellationToken);
     }
 
     /// <summary>Retrieves the repository in memory, without writing anything to disk.</summary>
@@ -498,14 +561,14 @@ public sealed class GitRemote : IDisposable
     }
 
     /// <inheritdoc cref="CheckFetch"/>
-    private OperationSupport CheckPush(GitRepository? repository)
+    private OperationSupport CheckPush(GitRepository? repository, string? remoteName = null)
     {
         _push.Support.ThrowIfUnsupported();
         repository ??= _repository;
         var support = new OperationSupport(repository?.Options ?? new GitRepositoryOptions());
         if (repository?.Disk is { } disk)
         {
-            TransferSettings.CheckPush(disk, PushName ?? FetchSettings.DefaultRemoteName, _push, support);
+            TransferSettings.CheckPush(disk, remoteName ?? PushName ?? FetchSettings.DefaultRemoteName, _push, support);
         }
 
         return support;
@@ -525,118 +588,6 @@ public sealed class GitRemote : IDisposable
         }
     }
 
-    /// <summary>Changes a reference of the server, only if it has the expected value.</summary>
-    /// <param name="name">The full name of the reference.</param>
-    /// <param name="expected">The value that it must have, or null if it must not exist.</param>
-    /// <param name="wanted">The new value, or null to delete the reference.</param>
-    /// <param name="objects">What the server lacks.</param>
-    /// <param name="movedReason">What to say if the reference has another value than expected.</param>
-    /// <param name="cancellationToken">Cancels the operation.</param>
-    private async Task<GitPushResult> UpdateAsync(
-        GitPath name,
-        ObjectId? expected,
-        ObjectId? wanted,
-        IReadOnlyCollection<ObjectSource> objects,
-        string movedReason,
-        CancellationToken cancellationToken)
-    {
-        if (expected is null)
-        {
-            ReferenceNameRules.ThrowIfCreationRefused(name, nameof(name));
-        }
-
-        await using var connection = await _push.Transport.ConnectAsync(GitService.ReceivePack, cancellationToken).ConfigureAwait(false);
-        var server = await ReadAdvertisementAsync(connection, cancellationToken).ConfigureAwait(false);
-        if ((wanted ?? expected)!.Value.Algorithm != server.Algorithm)
-        {
-            throw new GitException($"The server uses {server.Algorithm}, but not the ID that was given.");
-        }
-
-        var current = GetCurrentId(server, name);
-        if (current == wanted)
-        {
-            return new GitPushResult(GitPushStatus.AlreadyUpToDate, current);
-        }
-
-        if (current != expected)
-        {
-            return new GitPushResult(GitPushStatus.ReferenceMoved, current, movedReason);
-        }
-
-        var none = ObjectId.Null(server.Algorithm);
-        var command = new PushCommand(name, current ?? none, wanted ?? none);
-        var request = PushRequest.Create(server, [command], objects);
-        var messages = new ServerMessages();
-        GitPushResult result;
-        try
-        {
-            var response = await connection.ExchangeAsync(request.WriteAsync, cancellationToken).ConfigureAwait(false);
-            var report = await PushReport.ReadAsync(response, request, messages, cancellationToken).ConfigureAwait(false);
-            result = CreateResult(report, command, messages);
-        }
-        catch (Exception e) when (request.MayBeApplied && !IsRefusal(e))
-        {
-            throw new GitPushOutcomeUnknownException(_push.Credentials?.IsShownBy(e) == true ? _push.Credentials.Redact(e) : e);
-        }
-
-        return result.Status == GitPushStatus.Rejected
-            ? await ExplainRejectionAsync(result, name, expected, wanted, movedReason, cancellationToken).ConfigureAwait(false)
-            : result;
-    }
-
-    /// <summary>
-    /// Finds out whether the push was refused because someone else changed the reference at the same moment. The reason that
-    /// the server gives does not tell: its text varies.
-    /// </summary>
-    private async ValueTask<GitPushResult> ExplainRejectionAsync(
-        GitPushResult result, GitPath name, ObjectId? expected, ObjectId? wanted, string movedReason, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var (current, _) = await ReadReferenceAsync(name, cancellationToken).ConfigureAwait(false);
-            return current == expected ? result
-                : current == wanted ? new GitPushResult(GitPushStatus.AlreadyUpToDate, current, null, result.ServerMessages)
-                : new GitPushResult(
-                    GitPushStatus.ReferenceMoved, current, $"{movedReason} The server says: {result.Reason}", result.ServerMessages);
-        }
-        catch (Exception e) when (e is GitException or HttpRequestException or IOException or OperationCanceledException)
-        {
-            // The refusal is certain. Only its explanation is missing.
-            return result;
-        }
-    }
-
-    private async ValueTask<(ObjectId? Id, GitHashAlgorithm Algorithm)> ReadReferenceAsync(GitPath name, CancellationToken cancellationToken)
-    {
-        await using var connection = await _push.Transport.ConnectAsync(GitService.ReceivePack, cancellationToken).ConfigureAwait(false);
-        var server = await ReadAdvertisementAsync(connection, cancellationToken).ConfigureAwait(false);
-        return (GetCurrentId(server, name), server.Algorithm);
-    }
-
-    private async ValueTask<ReferenceAdvertisement> ReadAdvertisementAsync(IGitConnection connection, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await ReferenceAdvertisement.ReadAsync(new PacketReader(connection.Advertisement), cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception e) when (_push.Credentials?.IsShownBy(e) == true)
-        {
-            throw _push.Credentials.Redact(e);
-        }
-    }
-
-    /// <summary>
-    /// Whether the server refused the request itself. Statuses from 500 are not a proof: a gateway can lose the answer
-    /// of a server that did the work.
-    /// </summary>
-    private static bool IsRefusal(Exception error) =>
-        error is GitHttpException { StatusCode: >= HttpStatusCode.Ambiguous and < HttpStatusCode.InternalServerError };
-
-    private string Redact(string text) => _push.Credentials?.Redact(text) ?? text;
-
-    private static ObjectId? GetCurrentId(ReferenceAdvertisement server, GitPath name) =>
-        server.References.TryGetValue(name, out var id) ? id : null;
-
     private static void Validate(GitCommit commit, GitTreeSnapshot tree, GitBranchTip branch)
     {
         ArgumentNullException.ThrowIfNull(commit);
@@ -651,26 +602,5 @@ public sealed class GitRemote : IDisposable
         {
             throw new ArgumentException("This is not the tree of the commit.", nameof(tree));
         }
-    }
-
-    private GitPushResult CreateResult(PushReport report, PushCommand command, ServerMessages messages)
-    {
-        var result = report.Commands[0];
-        var lines = messages.GetLines().Select(Redact).ToList();
-        if ((result.Error ?? report.UnpackError) is { } error)
-        {
-            // The first error is often only a consequence of the second.
-            var reason = report.UnpackError is null || report.UnpackError == error ? error : $"{error} ({report.UnpackError})";
-            return new GitPushResult(GitPushStatus.Rejected, null, Redact(reason), lines);
-        }
-
-        var others = result.Rewrites
-            .Where(r => (r.Name ?? command.Name) != command.Name || (r.NewId ?? command.NewId) != command.NewId)
-            .Select(r => $"'{UntrustedText.Neutralize((r.Name ?? command.Name).ToString())}' to {r.NewId ?? command.NewId}")
-            .ToList();
-        return others.Count == 0
-            ? new GitPushResult(GitPushStatus.Updated, command.NewId.IsNull ? null : command.NewId, serverMessages: lines)
-            : new GitPushResult(
-                GitPushStatus.AcceptedDifferently, null, Redact($"The server changed {string.Join(", ", others)} instead."), lines);
     }
 }

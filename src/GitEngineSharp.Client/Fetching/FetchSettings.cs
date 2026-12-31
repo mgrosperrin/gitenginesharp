@@ -117,6 +117,11 @@ internal sealed class FetchSettings
         };
     }
 
+    /// <summary>The local name of a reference of the server, or null if it is not stored.</summary>
+    public GitPath? GetDestination(GitPath name) => Rules.Any(r => r.IsNegative && r.Matches(name))
+        ? null
+        : Rules.Where(r => !r.IsNegative).Select(r => r.GetDestination(name)).FirstOrDefault(d => d is not null);
+
     /// <summary>The start of the names of the references to ask for.</summary>
     public IEnumerable<GitPath> GetPrefixes()
     {
