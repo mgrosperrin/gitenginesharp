@@ -24,6 +24,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Merge bases, as `git merge-base --all` gives them | Available |
 | Some files of a commit changed or removed, and only what is new sent | Available |
 | Clone and fetch in memory over HTTPS: chosen branches, tags, limited depth | Available |
+| Configuration of Git read and changed like `git config`: levels, includes, conditions, comments kept. Outside a repository for now | Available |
 | Comparison of two contents line by line, written as hunks that `git apply` accepts. The whitespace options of Git are available; as with Git, a patch made with them may not apply | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
 

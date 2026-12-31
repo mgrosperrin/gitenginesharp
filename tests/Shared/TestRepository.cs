@@ -43,6 +43,13 @@ internal sealed class TestRepository : IDisposable
             : throw new InvalidOperationException($"git {string.Join(' ', arguments)}: {error}");
     }
 
+    /// <summary>Runs Git, which may fail. Returns its exit code and its output.</summary>
+    public (int ExitCode, string Output) TryRun(params string[] arguments)
+    {
+        var (exitCode, output, _) = Start([], arguments);
+        return (exitCode, Encoding.UTF8.GetString(output));
+    }
+
     private (int ExitCode, byte[] Output, string Error) Start(ReadOnlySpan<byte> input, string[] arguments)
     {
         using var process = StartProcess(arguments);
