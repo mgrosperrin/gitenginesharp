@@ -92,8 +92,8 @@ public sealed class ReferenceConcurrencyTests : IDisposable
                 Interlocked.Increment(ref successes);
             }
 
-            // Git waits longer and longer for a lock: leave it a chance.
-            Thread.Sleep(1);
+            // Git waits longer and longer for a lock, and Windows needs a long time to start it: leave it a chance.
+            Thread.Sleep(OperatingSystem.IsWindows() ? Random.Shared.Next(500) : 1);
         }
 
         void IncrementWithGit()
