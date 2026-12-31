@@ -255,6 +255,12 @@ public sealed class GitRepository : IDisposable
             return null;
         }
 
+        // Git knows the empty tree even if it is not in the repository.
+        if (given == GitTree.Create([], given.Algorithm).Id)
+        {
+            return null;
+        }
+
         var target = Objects.Peel(given, cancellationToken);
         var tree = Objects.FindType(target) == GitObjectType.Commit ? ReadCommit(target, cancellationToken).TreeId : target;
 

@@ -34,6 +34,14 @@ public sealed class GetChangesTests
     }
 
     [Fact]
+    public void Empty_tree_does_not_need_to_be_in_the_repository()
+    {
+        using var repository = new GitRepository(GitHashAlgorithm.Sha1);
+        var empty = GitTree.Create([]).Id;
+        Assert.Empty(repository.GetChanges(null, empty, cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public void Commits_tags_trees_and_nothing_can_be_compared()
     {
         using var sample = new TreeSample();
