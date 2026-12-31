@@ -51,7 +51,7 @@ if (result.Status is not (GitPushStatus.Updated or GitPushStatus.AlreadyUpToDate
 
 - Commits of someone else are never overwritten: if the branch changed after `GetBranchAsync`, it is left as it is and the status is `ReferenceMoved`.
 - A refusal by the server is a result, with its reason. If everything was sent but the answer was lost, `GitPushOutcomeUnknownException` says so: look for the commit in the history before you publish again.
-- Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet. Replacing a file that the branch stores with Git LFS is refused.
+- Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet. Replacing a file that the original commit stores with Git LFS is refused, unless `GitRepositoryOptions.Lfs` is ignored. `IsAddFileSupported` tells it in advance.
 - Credentials are sent only to the server of the URL, and are removed from error messages.
 
 This retrieves the last commit of a branch, in memory too, and lists its files:
@@ -71,7 +71,7 @@ This then changes some files of the branch. The others are neither sent again no
 var branch = await remote.GetBranchAsync("main", cancellationToken);
 await remote.FetchAsync(repository, new GitFetchOptions { Branches = ["main"], Depth = 1 }, cancellationToken);
 
-var edit = GitTreeBuilder.FromCommit(repository, branch.CommitId!.Value, cancellationToken);
+var edit = GitTreeBuilder.FromCommit(repository, branch.CommitId!.Value, cancellationToken: cancellationToken);
 edit.SetFile("version.txt", "2.0.0\n"u8.ToArray());
 edit.Remove("src/build.sh");
 var newTree = edit.Build();

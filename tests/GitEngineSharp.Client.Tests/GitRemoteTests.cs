@@ -74,7 +74,7 @@ public class GitRemoteTests
 
         using var clone = await remote.CloneAsync(new GitFetchOptions { Depth = 1 }, Cancellation);
         main = await remote.GetBranchAsync("main", Cancellation);
-        var edit = GitTreeBuilder.FromCommit(clone, main.CommitId!.Value, Cancellation);
+        var edit = GitTreeBuilder.FromCommit(clone, main.CommitId!.Value, cancellationToken: Cancellation);
         edit.SetFile("source/a", "2"u8.ToArray());
         tree = edit.Build();
         received = 0;

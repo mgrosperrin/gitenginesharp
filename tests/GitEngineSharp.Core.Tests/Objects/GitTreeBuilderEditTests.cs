@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Text;
 using GitEngineSharp.Core.Tests.Packs;
@@ -25,7 +26,7 @@ public sealed class GitTreeBuilderEditTests : IDisposable
         var commit = await CommitAsync([.. files.Select(f => (f, $"content of {f}"))]);
         for (var round = 0; round < 15; round++)
         {
-            var builder = GitTreeBuilder.FromCommit(_repository, commit, Cancellation);
+            var builder = GitTreeBuilder.FromCommit(_repository, commit, cancellationToken: Cancellation);
             _git.Git("read-tree", $"{commit}");
             for (var i = random.Next(8); i >= 0; i--)
             {
@@ -69,7 +70,7 @@ public sealed class GitTreeBuilderEditTests : IDisposable
     {
         var commit = await CommitAsync([.. Enumerable.Range(0, 200).Select(i => ($"d{i % 10}/e{i % 3}/f{i}", $"{i}"))]);
 
-        var builder = GitTreeBuilder.FromCommit(_repository, commit, Cancellation);
+        var builder = GitTreeBuilder.FromCommit(_repository, commit, cancellationToken: Cancellation);
         Assert.True(builder.Build().IsUnchanged);
         Assert.Equal(0, builder.Build().ObjectCount);
 
@@ -89,7 +90,7 @@ public sealed class GitTreeBuilderEditTests : IDisposable
     {
         (string, string)[] files = [("a/b/x", "1"), ("a/y", "2"), ("z", "3"), ("old/file", "4")];
         var commit = await CommitAsync(files);
-        var builder = GitTreeBuilder.FromCommit(_repository, commit, Cancellation);
+        var builder = GitTreeBuilder.FromCommit(_repository, commit, cancellationToken: Cancellation);
         builder.Clear();
         foreach (var (path, content) in files)
         {
@@ -114,7 +115,7 @@ public sealed class GitTreeBuilderEditTests : IDisposable
         _git.GitWithInput("target"u8, "hash-object", "-w", "--stdin");
         var id = _git.GitWithInput("target"u8, "hash-object", "--stdin");
         var commit = await CommitAsync([], $"100755 blob {id}\trun", $"120000 blob {id}\tlink", $"160000 commit {new string('1', 40)}\tmodule");
-        var builder = GitTreeBuilder.FromCommit(_repository, commit, Cancellation);
+        var builder = GitTreeBuilder.FromCommit(_repository, commit, cancellationToken: Cancellation);
         builder.SetFile("run", "new"u8.ToArray());
         builder.SetFile("link", "new"u8.ToArray());
 
@@ -137,19 +138,34 @@ public sealed class GitTreeBuilderEditTests : IDisposable
     public async Task File_of_Git_LFS_is_not_replaced_silently()
     {
         const string Pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
-        var commit = await CommitAsync(("big.bin", Pointer));
-        var builder = GitTreeBuilder.FromCommit(_repository, commit, Cancellation);
+        var commit = await CommitAsync(("big.bin", Pointer), ("text", "elsewhere"));
+        var builder = GitTreeBuilder.FromCommit(_repository, commit, cancellationToken: Cancellation);
 
         var error = Assert.Throws<GitFeatureNotSupportedException>(() => builder.SetFile("big.bin", "content"u8.ToArray()));
         Assert.Equal(GitFeature.Lfs, error.Feature);
         Assert.True(builder.Build().IsUnchanged);
 
-        // Another pointer is a valid change, and so is an explicit replacement.
+        // Even if everything was removed first, and even with a content that the commit has elsewhere.
+        Assert.False(builder.IsAddFileSupported("big.bin"));
+        Assert.True(builder.IsAddFileSupported("other"));
+        Assert.True(builder.IsAddFileSupported("big.bin/x"));
+        builder.Clear();
+        Assert.Throws<GitFeatureNotSupportedException>(() => builder.SetFile("big.bin", "content"u8.ToArray()));
+        Assert.Throws<GitFeatureNotSupportedException>(() => builder.AddFile("big.bin", "elsewhere"u8.ToArray()));
+        await Assert.ThrowsAsync<GitFeatureNotSupportedException>(
+            async () => await builder.AddFileAsync("big.bin", 1, _ => new(new MemoryStream([1])), cancellationToken: Cancellation));
+        Assert.Empty(builder.Build().Root.Entries);
+
+        // Another pointer is a valid change.
         builder.SetFile("big.bin", Encoding.UTF8.GetBytes(Pointer.Replace("12345", "1", StringComparison.Ordinal)));
         Assert.Throws<GitFeatureNotSupportedException>(() => builder.SetFile("big.bin", "content"u8.ToArray()));
-        builder.Remove("big.bin");
-        builder.AddFile("big.bin", "content"u8.ToArray());
-        Assert.False(builder.Build().IsUnchanged);
+
+        // The caller can choose to store the file in Git.
+        var ignoring = GitTreeBuilder.FromCommit(
+            _repository, commit, new GitRepositoryOptions { Lfs = GitUnsupportedFeatureBehavior.Ignore }, Cancellation);
+        Assert.True(ignoring.IsAddFileSupported("big.bin"));
+        ignoring.SetFile("big.bin", "content"u8.ToArray());
+        Assert.False(ignoring.Build().IsUnchanged);
     }
 
     [Fact]
@@ -158,13 +174,70 @@ public sealed class GitTreeBuilderEditTests : IDisposable
         var blob = _git.GitWithInput("x"u8, "hash-object", "-w", "--stdin");
         var hostile = _git.GitWithInput(Encoding.UTF8.GetBytes($"100644 blob {blob}\t.git\n"), "mktree");
         var commit = await CommitAsync([], $"040000 tree {hostile}\tdirectory", $"100644 blob {blob}\tfile");
-        var builder = GitTreeBuilder.FromCommit(_repository, commit, Cancellation);
+        var builder = GitTreeBuilder.FromCommit(_repository, commit, cancellationToken: Cancellation);
 
         Assert.Throws<GitInvalidDataException>(() => builder.SetFile("directory/x", "x"u8.ToArray()));
         builder.SetFile("file", "y"u8.ToArray());
         Assert.Equal(hostile, $"{builder.Build().Root.Entries[0].Id}");
+
+        // Nothing of the dangerous directory remains if it is removed first.
         Assert.True(builder.Remove("directory"));
         Assert.Single(builder.Build().Root.Entries);
+        builder.AddFile("directory/x", "x"u8.ToArray());
+        Assert.Equal(2, builder.Build().Root.Entries.Count);
+    }
+
+    [Fact]
+    public async Task Failure_changes_nothing()
+    {
+        // The directory "a/missing" cannot be read.
+        var blob = _git.GitWithInput("x"u8, "hash-object", "-w", "--stdin");
+        var parent = _git.GitWithInput(Encoding.UTF8.GetBytes($"040000 tree {new string('1', 40)}\tmissing\n"), "mktree", "--missing");
+        var commit = await CommitAsync([], $"040000 tree {parent}\ta", $"100644 blob {blob}\tfile");
+        var builder = GitTreeBuilder.FromCommit(_repository, commit, cancellationToken: Cancellation);
+
+        Assert.Throws<GitObjectNotFoundException>(() => builder.AddFile("a/missing/x", "x"u8.ToArray()));
+        Assert.True(builder.Build().IsUnchanged);
+        builder.Remove("a");
+        var before = builder.Build().Id;
+        Assert.Throws<GitObjectNotFoundException>(() => builder.AddFile("a/missing/x", "x"u8.ToArray()));
+        Assert.Throws<GitObjectNotFoundException>(() => builder.AddExisting("a/missing/x", GitFileMode.File, ObjectId.Parse(blob)));
+        Assert.Equal(before, builder.Build().Id);
+    }
+
+    [Fact]
+    public async Task Content_added_then_moved_is_sent()
+    {
+        var commit = await CommitAsync(("file", "1"));
+        var builder = GitTreeBuilder.FromCommit(_repository, commit, cancellationToken: Cancellation);
+        var id = builder.AddFile("a", "new"u8.ToArray());
+        builder.AddExisting("b", GitFileMode.File, id);
+        builder.Remove("a");
+
+        Assert.Contains(builder.Build().Objects, o => o.Id == id);
+        builder.Remove("b");
+        Assert.True(builder.Build().IsUnchanged);
+        Assert.Equal(0, builder.Build().ObjectCount);
+    }
+
+    [Fact]
+    public async Task Large_directory_is_replaced_in_linear_time()
+    {
+        const int Count = 20_000;
+        var content = "x"u8.ToArray();
+        var blob = _git.GitWithInput(content, "hash-object", "-w", "--stdin");
+        var commit = await CommitAsync([], [.. Enumerable.Range(0, Count).Select(i => $"100644 blob {blob}\tf{i}")]);
+        var builder = GitTreeBuilder.FromCommit(_repository, commit, cancellationToken: Cancellation);
+        builder.Clear();
+
+        var time = Stopwatch.StartNew();
+        for (var i = 0; i < Count; i++)
+        {
+            builder.SetFile($"f{i}", content);
+        }
+
+        Assert.True(builder.Build().IsUnchanged);
+        Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5));
     }
 
     public void Dispose()
