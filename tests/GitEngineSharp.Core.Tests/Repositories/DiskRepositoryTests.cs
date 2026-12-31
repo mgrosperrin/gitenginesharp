@@ -274,6 +274,41 @@ public sealed class DiskRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void Link_of_another_user_is_refused()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var tree = Path.Join(_git.Root, "tree");
+        Directory.CreateDirectory(tree);
+        var link = Path.Join(tree, ".git");
+        var store = Path.Join(_git.Root, "store");
+        _git.Git("init", "-q", "--bare", store);
+        _git.Git("config", "--file", Path.Join(store, "config"), "core.bare", "false");
+        Directory.CreateSymbolicLink(link, store);
+        var environment = GetEnvironment() with { IsOwned = path => path != link };
+
+        foreach (var path in new[] { tree, link, link + "/" })
+        {
+            Assert.Equal(tree, Open(path).WorkTree);
+            Assert.Throws<GitException>(() => DiskRepository.Open(path, new GitRepositoryOptions(), environment));
+        }
+    }
+
+    [Fact]
+    public void Very_long_path_is_refused_quickly()
+    {
+        var tree = Path.Join(_git.Root, "tree");
+        Directory.CreateDirectory(tree);
+        File.WriteAllText(Path.Join(tree, ".git"), "gitdir: " + string.Concat(Enumerable.Repeat("a/", 100_000)));
+        var watch = Stopwatch.StartNew();
+        Assert.Throws<GitInvalidDataException>(() => Open(tree));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public void Parent_directory_applies_after_links_like_Git()
     {
         if (OperatingSystem.IsWindows())

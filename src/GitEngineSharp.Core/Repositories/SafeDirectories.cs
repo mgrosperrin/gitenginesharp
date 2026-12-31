@@ -16,7 +16,7 @@ internal static class SafeDirectories
     /// <exception cref="GitException">The repository belongs to someone else.</exception>
     public static void Check(RepositoryLocation location, GitConfiguration configuration, string? home, Func<string, bool> isOwned)
     {
-        string?[] paths = [location.GitFile, location.ParentDirectory, location.GitDirectory];
+        string?[] paths = [location.GitFile, location.GitLink, location.ParentDirectory, location.GitDirectory];
         if (paths.OfType<string>().All(isOwned))
         {
             return;
