@@ -28,6 +28,7 @@ internal static class ConflictSimplifier
                 input.Theirs.GetContent(region.Theirs.Start, region.Theirs.End),
                 input.Whitespace,
                 useIndentation: false,
+                input.Algorithm,
                 cancellationToken).Changes;
             foreach (var difference in differences)
             {

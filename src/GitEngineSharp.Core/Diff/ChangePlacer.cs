@@ -8,115 +8,121 @@ namespace GitEngineSharp.Diff;
 /// <param name="newIds">The new lines.</param>
 /// <param name="text">The text whose indentation guides the choice. Without it, changes are placed as low as possible.</param>
 /// <remarks>
-/// Only a change that just adds or just removes lines can move: by one line towards the end if its first line is the same as
-/// the line that follows it, and by one line towards the start if its last line is the same as the line that precedes it.
-/// Changes that meet become a single one, which makes fewer places to read.
+/// Removed lines and added lines move separately, the removed ones first. A block of them can move by one line towards the end if its first line
+/// is the same as the line that follows it, and by one line towards the start if its last line is the same as the line that precedes it. Blocks
+/// that meet become a single one, which makes fewer places to read. If a block can be next to lines that change in the other content, it goes
+/// there: what replaces a line is shown with it.
 /// </remarks>
 internal sealed class ChangePlacer(int[] oldIds, int[] newIds, (LineSet Old, LineSet New)? text)
 {
-    // Random contents need less than one move per line. This limit is there for those made to need many more: past it, changes
+    // Random contents need about two moves per line. This limit is there for those made to need many more: past it, changes
     // stay where they are, which is still correct.
     private long _remainingMoves = 16L * ((long)oldIds.Length + newIds.Length);
-
-    // Computed only if a change can move.
-    private Indentation? _oldIndentation;
-    private Indentation? _newIndentation;
 
     /// <summary>Places changes that are in order, and returns them in order.</summary>
     public List<GitLineChange> Place(List<GitLineChange> changes, CancellationToken cancellationToken)
     {
-        var placed = new List<GitLineChange>(changes.Count);
-        var next = 0;
-        while (next < changes.Count)
+        var oldBlocks = new List<Block>(changes.Count);
+        var newBlocks = new List<Block>(changes.Count);
+        var kept = 0;
+        var oldEnd = 0;
+        foreach (var change in changes)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var current = changes[next++];
-            int highest;
-            while (true)
+            kept += change.OldStart - oldEnd;
+            oldEnd = change.OldEnd;
+            if (change.OldCount > 0)
             {
-                // The lowest place comes first: if both neighbors can be reached, the change joins the next one.
-                current = Move(current, CountMovesDown(current, next < changes.Count ? changes[next].OldStart : oldIds.Length, cancellationToken));
-                if (next < changes.Count && changes[next].OldStart == current.OldEnd)
-                {
-                    current = Join(current, changes[next++]);
-                    continue;
-                }
-
-                highest = -CountMovesUp(current, placed.Count > 0 ? placed[^1].OldEnd : 0, cancellationToken);
-                if (placed.Count > 0 && placed[^1].OldEnd == current.OldStart + highest)
-                {
-                    current = Join(placed[^1], Move(current, highest));
-                    placed.RemoveAt(placed.Count - 1);
-                    continue;
-                }
-
-                break;
+                oldBlocks.Add(new Block(change.OldStart, change.OldCount, kept));
             }
 
-            placed.Add(highest == 0 || text is null ? current : Move(current, ChooseMove(current, highest, text.Value, cancellationToken)));
+            if (change.NewCount > 0)
+            {
+                newBlocks.Add(new Block(change.NewStart, change.NewCount, kept));
+            }
+        }
+
+        oldBlocks = Place(oldBlocks, oldIds, text?.Old, newBlocks, cancellationToken);
+        newBlocks = Place(newBlocks, newIds, text?.New, oldBlocks, cancellationToken);
+        return Combine(oldBlocks, newBlocks);
+    }
+
+    /// <summary>Places the changed lines of one of the contents.</summary>
+    private List<Block> Place(List<Block> blocks, int[] ids, LineSet? lines, List<Block> otherBlocks, CancellationToken cancellationToken)
+    {
+        var others = otherBlocks.Select(b => b.KeptBefore).ToHashSet();
+        Indentation? indentation = null;
+        var placed = new List<Block>(blocks.Count);
+        for (var next = 0; next < blocks.Count;)
+        {
+            var current = blocks[next++];
+            int count;
+            int highest;
+            int? besideOther;
+            do
+            {
+                count = current.Count;
+                while (CanMoveUp(current))
+                {
+                    current = current.Move(-1);
+                    if (placed.Count > 0 && placed[^1].KeptBefore == current.KeptBefore)
+                    {
+                        current = placed[^1].Join(current);
+                        placed.RemoveAt(placed.Count - 1);
+                    }
+                }
+
+                highest = current.Start;
+                besideOther = others.Contains(current.KeptBefore) ? current.Start : null;
+                while (CanMoveDown(current))
+                {
+                    current = current.Move(1);
+                    if (next < blocks.Count && blocks[next].KeptBefore == current.KeptBefore)
+                    {
+                        current = current.Join(blocks[next++]);
+                    }
+
+                    besideOther = others.Contains(current.KeptBefore) ? current.Start : besideOther;
+                }
+            }
+            while (current.Count != count);
+
+            if (besideOther is { } start)
+            {
+                current = current.Move(start - current.Start);
+            }
+            else if (highest < current.Start && lines is not null)
+            {
+                indentation ??= new Indentation(lines, cancellationToken);
+                current = current.Move(ChooseMove(current, highest, indentation, cancellationToken));
+            }
+
+            placed.Add(current);
         }
 
         return placed;
+
+        bool CanMoveUp(Block block) => block.KeptBefore > 0 && AreSame(ids, block.Start - 1, block.End - 1, cancellationToken);
+
+        bool CanMoveDown(Block block) => block.End < ids.Length && AreSame(ids, block.Start, block.End, cancellationToken);
     }
 
-    private static GitLineChange Move(GitLineChange change, int lines) =>
-        change with { OldStart = change.OldStart + lines, NewStart = change.NewStart + lines };
-
-    private static GitLineChange Join(GitLineChange first, GitLineChange second) =>
-        new(first.OldStart, first.OldCount + second.OldCount, first.NewStart, first.NewCount + second.NewCount);
-
-    /// <summary>Returns the lines that a change adds or removes, or nothing if it does both.</summary>
-    private (int[]? Ids, int Start, int End) GetMovable(GitLineChange change) => change switch
+    /// <summary>Whether two lines are the same, as long as the limit of moves is not reached.</summary>
+    private bool AreSame(int[] ids, int first, int second, CancellationToken cancellationToken)
     {
-        { OldCount: 0 } => (newIds, change.NewStart, change.NewEnd),
-        { NewCount: 0 } => (oldIds, change.OldStart, change.OldEnd),
-        _ => default,
-    };
-
-    /// <param name="change">The change.</param>
-    /// <param name="oldLimit">The old line that the change must not go past.</param>
-    /// <param name="cancellationToken">Stops the count.</param>
-    private int CountMovesDown(GitLineChange change, int oldLimit, CancellationToken cancellationToken)
-    {
-        var (ids, start, end) = GetMovable(change);
-        var count = 0;
-        while (ids is not null && change.OldEnd + count < oldLimit && ids[start + count] == ids[end + count] && _remainingMoves-- > 0)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            count++;
-        }
-
-        return count;
-    }
-
-    private int CountMovesUp(GitLineChange change, int oldLimit, CancellationToken cancellationToken)
-    {
-        var (ids, start, end) = GetMovable(change);
-        var count = 0;
-        while (ids is not null && change.OldStart - count > oldLimit && ids[start - count - 1] == ids[end - count - 1] && _remainingMoves-- > 0)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            count++;
-        }
-
-        return count;
+        cancellationToken.ThrowIfCancellationRequested();
+        return ids[first] == ids[second] && _remainingMoves-- > 0;
     }
 
     /// <summary>Returns the move whose limits are the best places to cut the text. In case of equality, the lowest place.</summary>
-    private int ChooseMove(
-        GitLineChange change, int highest, (LineSet Old, LineSet New) text, CancellationToken cancellationToken)
+    private static int ChooseMove(Block block, int highest, Indentation indentation, CancellationToken cancellationToken)
     {
-        var (_, start, end) = GetMovable(change);
-        var indentation = change.OldCount == 0
-            ? _newIndentation ??= new Indentation(text.New, cancellationToken)
-            : _oldIndentation ??= new Indentation(text.Old, cancellationToken);
         var best = 0;
         var bestCost = (long.MaxValue, long.MaxValue);
-        for (var move = 0; move >= highest; move--)
+        for (var move = 0; move >= highest - block.Start; move--)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var first = indentation.GetCutCost(start + move);
-            var second = indentation.GetCutCost(end + move);
+            var first = indentation.GetCutCost(block.Start + move);
+            var second = indentation.GetCutCost(block.End + move);
             var cost = (first.Width + second.Width, first.Style + second.Style);
             if (cost.CompareTo(bestCost) < 0)
             {
@@ -126,5 +132,41 @@ internal sealed class ChangePlacer(int[] oldIds, int[] newIds, (LineSet Old, Lin
         }
 
         return best;
+    }
+
+    /// <summary>Puts together the removed and added lines that are at the same place.</summary>
+    private static List<GitLineChange> Combine(List<Block> oldBlocks, List<Block> newBlocks)
+    {
+        var changes = new List<GitLineChange>(Math.Max(oldBlocks.Count, newBlocks.Count));
+        var (nextOld, nextNew) = (0, 0);
+        var (removed, added) = (0, 0);
+        while (nextOld < oldBlocks.Count || nextNew < newBlocks.Count)
+        {
+            var kept = Math.Min(
+                nextOld < oldBlocks.Count ? oldBlocks[nextOld].KeptBefore : int.MaxValue,
+                nextNew < newBlocks.Count ? newBlocks[nextNew].KeptBefore : int.MaxValue);
+            var oldCount = nextOld < oldBlocks.Count && oldBlocks[nextOld].KeptBefore == kept ? oldBlocks[nextOld++].Count : 0;
+            var newCount = nextNew < newBlocks.Count && newBlocks[nextNew].KeptBefore == kept ? newBlocks[nextNew++].Count : 0;
+            changes.Add(new GitLineChange(kept + removed, oldCount, kept + added, newCount));
+            removed += oldCount;
+            added += newCount;
+        }
+
+        return changes;
+    }
+
+    /// <summary>Lines of a content that the other one does not have.</summary>
+    /// <param name="Start">The first line.</param>
+    /// <param name="Count">The number of lines.</param>
+    /// <param name="KeptBefore">
+    /// The number of lines before it that both contents have. It is the same for the blocks of the two contents that replace each other.
+    /// </param>
+    private readonly record struct Block(int Start, int Count, int KeptBefore)
+    {
+        public int End => Start + Count;
+
+        public Block Move(int lines) => this with { Start = Start + lines, KeptBefore = KeptBefore + lines };
+
+        public Block Join(Block next) => this with { Count = Count + next.Count };
     }
 }

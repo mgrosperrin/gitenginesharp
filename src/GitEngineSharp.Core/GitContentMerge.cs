@@ -55,7 +55,17 @@ public sealed class GitContentMerge
         ReadOnlyMemory<byte> ours,
         ReadOnlyMemory<byte> theirs,
         GitWhitespaceOptions whitespace = GitWhitespaceOptions.None,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        Merge(baseContent, ours, theirs, whitespace, LineAlgorithm.Shortest, cancellationToken);
+
+    /// <summary>Merges the changes from a common ancestor to two contents, with a choice of the way to compare them.</summary>
+    internal static GitContentMerge Merge(
+        ReadOnlyMemory<byte> baseContent,
+        ReadOnlyMemory<byte> ours,
+        ReadOnlyMemory<byte> theirs,
+        GitWhitespaceOptions whitespace,
+        LineAlgorithm algorithm,
+        CancellationToken cancellationToken)
     {
         if (whitespace.HasFlag(GitWhitespaceOptions.IgnoreBlankLines))
         {
@@ -68,9 +78,9 @@ public sealed class GitContentMerge
         }
 
         // Git does not take the indentation into account to place the changes of a merge.
-        var ourChanges = GitTextDiff.Compare(baseContent, ours, whitespace, useIndentation: false, cancellationToken).Changes;
-        var theirChanges = GitTextDiff.Compare(baseContent, theirs, whitespace, useIndentation: false, cancellationToken).Changes;
-        var input = MergeInput.Create(baseContent, ours, theirs, whitespace, cancellationToken);
+        var ourChanges = GitTextDiff.Compare(baseContent, ours, whitespace, useIndentation: false, algorithm, cancellationToken).Changes;
+        var theirChanges = GitTextDiff.Compare(baseContent, theirs, whitespace, useIndentation: false, algorithm, cancellationToken).Changes;
+        var input = MergeInput.Create(baseContent, ours, theirs, whitespace, algorithm, cancellationToken);
         var regions = RegionFinder.Find(input, ourChanges, theirChanges, cancellationToken);
         var conflicts = new List<GitMergeConflict>();
         foreach (var region in regions)

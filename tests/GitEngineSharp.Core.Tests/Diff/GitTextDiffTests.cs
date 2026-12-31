@@ -93,7 +93,7 @@ public class GitTextDiffTests
         for (var i = 0; i < 2_000; i++)
         {
             var (old, @new) = random.CreateLetters();
-            var changes = GitTextDiff.Compare(old, @new, GitWhitespaceOptions.None, useIndentation, CancellationToken).Changes;
+            var changes = GitTextDiff.Compare(old, @new, GitWhitespaceOptions.None, useIndentation, LineAlgorithm.Shortest, CancellationToken).Changes;
 
             var oldLines = Split(old);
             var newLines = Split(@new);
@@ -150,12 +150,32 @@ public class GitTextDiffTests
 
         var expected = corpus.GetHunksFromGit(useIndentation ? "--indent-heuristic" : "--no-indent-heuristic");
         var actual = pairs.Select(p => DiffCorpus.GetHunks(
-            GitTextDiff.Compare(p.Old, p.New, GitWhitespaceOptions.None, useIndentation, CancellationToken)));
+            GitTextDiff.Compare(p.Old, p.New, GitWhitespaceOptions.None, useIndentation, LineAlgorithm.Shortest, CancellationToken)));
 
         // Several results are often equally right. This guards the choices that were made to give the same one as Git.
         var same = expected.Zip(actual).Count(p => p.First == p.Second);
         TestContext.Current.TestOutputHelper!.WriteLine($"{same} of {pairs.Count}");
         Assert.InRange(same, pairs.Count * 9 / 10, pairs.Count);
+    }
+
+    [Fact]
+    public void Histogram_gives_the_hunks_of_git()
+    {
+        var random = new RandomText(5);
+        var pairs = Enumerable.Range(0, 1_500).Select(i => i % 2 == 0 ? random.CreateCode() : random.CreateLetters()).ToList();
+        pairs.AddRange(Enumerable.Range(60, 8).Select(CreateFrequentLine));
+        using var corpus = new DiffCorpus(pairs);
+
+        var expected = corpus.GetHunksFromGit("--histogram", "--no-indent-heuristic");
+        var actual = pairs.Select(p => DiffCorpus.GetHunks(
+            GitTextDiff.Compare(p.Old, p.New, GitWhitespaceOptions.None, useIndentation: false, LineAlgorithm.Histogram, CancellationToken)));
+
+        Assert.Equal(expected, actual);
+
+        // A line that is the only common one, and that is repeated about as much as what the algorithm accepts.
+        static (byte[] Old, byte[] New) CreateFrequentLine(int count) => (
+            DiffCorpus.Latin1(string.Concat(Enumerable.Range(0, count).Select(i => $"a{i}\nx\n"))),
+            DiffCorpus.Latin1(string.Concat(Enumerable.Range(0, 5).Select(i => $"x\nb{i}\nb\n"))));
     }
 
     [Theory]
