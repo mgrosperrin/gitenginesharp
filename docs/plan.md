@@ -71,10 +71,13 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 |---|---|---|---|
 | SSH, `git://` or remote-helper origin (URL evaluated after `insteadOf`, `pushInsteadOf` and `pushurl`) | Fetch, clone, push | No | |
 | Origin designated by a local path or `file://` | Fetch, clone, push | No | |
+| Origin whose configured URL uses HTTP without encryption, unless `GitHttpOptions.AllowUnencryptedHttp` is set | Fetch, push | No | |
+| Setting that changes an exchange: `http.*` such as `proxy`, `extraHeader` or `sslCAInfo` (unless the application gives its `HttpClient`), `protocol.*.allow=never`, `transfer.credentialsInUrl=die`, `fsckObjects`, server or push options, `mirror`, `push.followTags`, `remote.<name>.push`, several push URLs, submodules to process | Fetch, push | No | |
+| Files to write in the working directory | Clone to the disk, unless it is bare or `WithoutFiles` is set | No | |
 | Git LFS (`filter=lfs`), even if LFS is not installed. Adding a pointer is accepted | Checkout, add, in-memory commit | **Yes** | Content is read and written as is: pointer on checkout, full file stored in Git on add |
 | Other external filter. In memory, any name; on disk, only if the configuration defines a command for the operation or declares the filter as required | Checkout, add, in-memory commit | **Yes** | Content not transformed, even if the filter is declared as required |
 | `working-tree-encoding` with an encoding that .NET lacks or converts differently from Git, such as SHIFT-JIS | Checkout, add | No | |
-| Active hook that the operation should trigger | Commit, merge, rebase, checkout, push | **Yes** | Hook not run |
+| Active hook that the operation should trigger | Commit, merge, rebase, checkout, fetch, push | **Yes** | Hook not run |
 | External diff or merge driver | Diff, merge, rebase | **Yes** | Built-in engine used |
 | Signature required but no signing function supplied | Commit, tag, rebase | **Yes** | Object created without a signature |
 | Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading | **Yes** | Original objects used |
@@ -196,6 +199,14 @@ The [README](../README.md#what-works-today) shows it in full.
 - As in Git, references change only once it is certain that nothing is missing. Objects that nothing needs stay unknown to the repository.
 - A repository does not become truncated without a request: if the history of the server is itself truncated, the fetch fails unless a depth is given.
 - A tag that exists with another value is reported as rejected, not replaced.
+
+### API for repositories on the disk
+
+- `GitRepository.Open`, `Find` and `Create` are synchronous: they only read or write local files. `GitRemote.CloneAsync` with a path creates a repository, and deletes what it created if it fails.
+- `GitRemote.Open` finds the server in the configuration of a repository. A URL that cannot be used is only an error for fetches and pushes.
+- Each URL has its own credentials. Those of the application are used for the push URL only if its scheme, host and port are those of the fetch URL.
+- `http.sslVerify=false` is never applied, since it would only weaken security. `http.sslCAInfo` is ignored at the system level, where the installer of Git for Windows sets it to its own copy of the public authorities.
+- After a push, a tracking reference that could not be changed is reported in `GitPushResult.TrackingFailure`: the push itself has succeeded.
 
 ## 5. Security
 

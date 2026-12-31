@@ -92,6 +92,11 @@ internal static class TransferSettings
             Require(support, GitFeature.TransferSetting, key);
         }
 
+        if (endpoint.HasPassword && configuration.GetString("transfer.credentialsInUrl") == "die")
+        {
+            Require(support, GitFeature.TransferSetting, "transfer.credentialsInUrl");
+        }
+
         if (!endpoint.UsesApplicationClient)
         {
             HttpSettings.Check(configuration, address, endpoint.UserName, remoteName, support);

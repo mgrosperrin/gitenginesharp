@@ -32,6 +32,9 @@ internal sealed class RemoteEndpoint : IDisposable
     /// <summary>The name of the user in the original URL, or null.</summary>
     public string? UserName { get; private init; }
 
+    /// <summary>Whether the original URL contains a password.</summary>
+    public bool HasPassword { get; private init; }
+
     /// <summary>Whether the application supplied its own <see cref="HttpClient"/>, and is thus responsible for its settings.</summary>
     public bool UsesApplicationClient { get; private init; }
 
@@ -128,6 +131,7 @@ internal sealed class RemoteEndpoint : IDisposable
         {
             Address = address,
             UserName = userName.Length == 0 ? null : userName,
+            HasPassword = separator >= 0 && separator < original.UserInfo.Length - 1,
             UsesApplicationClient = httpOptions.HttpClient is not null,
         };
     }

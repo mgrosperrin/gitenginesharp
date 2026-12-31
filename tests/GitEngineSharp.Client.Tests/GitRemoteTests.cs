@@ -311,6 +311,7 @@ public class GitRemoteTests
         Assert.Contains($"```csharp\n{GetRegion(source, "clone")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "edit")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "compare")}\n```", readme, StringComparison.Ordinal);
+        Assert.Contains($"```csharp\n{GetRegion(source, "disk")}\n{GetRegion(source, "synchronize")}\n```", readme, StringComparison.Ordinal);
         using (var example = ReadmeExample.Connect("token"))
         {
             Assert.True(example.IsPushSupported);
@@ -325,6 +326,12 @@ public class GitRemoteTests
 
         await ReadmeExample.CloneAsync(remote, Cancellation);
         Assert.Equal("README.md\nversion.txt", repository.Git("ls-tree", "-r", "--name-only", "main"));
+
+        var path = Path.Join(repository.Root, "local");
+        using var local = await remote.CloneAsync(path, new GitCloneOptions { WithoutFiles = true }, Cancellation);
+        using var origin = GitRemote.Open(local, httpOptions: new GitHttpOptions { HttpClient = client });
+        await ReadmeExample.SynchronizeAsync(local, origin, Cancellation);
+        Assert.Equal(repository.Git("rev-parse", "main"), repository.Git("rev-parse", "copy-of-main"));
     }
 
     [Theory]
