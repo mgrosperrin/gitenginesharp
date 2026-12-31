@@ -27,6 +27,7 @@ internal static class GitHttpBackend
                 ["QUERY_STRING"] = context.Request.QueryString.Value!.TrimStart('?'),
                 ["REQUEST_METHOD"] = context.Request.Method,
                 ["CONTENT_TYPE"] = context.Request.ContentType ?? "",
+                ["GIT_PROTOCOL"] = context.Request.Headers["Git-Protocol"].ToString(),
                 ["REMOTE_USER"] = "tester",
                 ["REMOTE_ADDR"] = "127.0.0.1",
             },

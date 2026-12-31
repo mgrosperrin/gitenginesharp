@@ -13,11 +13,15 @@ internal sealed class ReferenceAdvertisement
     private static readonly GitPath Borrowed = new(".have");
 
     private ReferenceAdvertisement(
-        GitHashAlgorithm algorithm, ServerCapabilities capabilities, IReadOnlyDictionary<GitPath, ObjectId> references)
+        GitHashAlgorithm algorithm,
+        ServerCapabilities capabilities,
+        IReadOnlyDictionary<GitPath, ObjectId> references,
+        IReadOnlyList<ObjectId> shallow)
     {
         Algorithm = algorithm;
         Capabilities = capabilities;
         References = references;
+        Shallow = shallow;
     }
 
     public GitHashAlgorithm Algorithm { get; }
@@ -27,12 +31,16 @@ internal sealed class ReferenceAdvertisement
     /// <summary>The ID of each reference. Names come from the server and are not validated.</summary>
     public IReadOnlyDictionary<GitPath, ObjectId> References { get; }
 
+    /// <summary>The commits whose parents the server itself does not have, if its history is truncated.</summary>
+    public IReadOnlyList<ObjectId> Shallow { get; }
+
     /// <exception cref="GitInvalidDataException">The advertisement is malformed, truncated or too long.</exception>
     /// <exception cref="GitServerException">The server refused the connection.</exception>
     public static async ValueTask<ReferenceAdvertisement> ReadAsync(
         PacketReader input, CancellationToken cancellationToken, long maxLength = DefaultMaxLength)
     {
         var references = new Dictionary<GitPath, ObjectId>();
+        var shallow = new List<ObjectId>();
         GitHashAlgorithm? algorithm = null;
         var capabilities = ServerCapabilities.None;
         var length = 0L;
@@ -42,7 +50,7 @@ internal sealed class ReferenceAdvertisement
             if (packet.Type == PacketType.Flush)
             {
                 // Without any line, SHA-1 is the only algorithm that such a server can know.
-                return new ReferenceAdvertisement(algorithm ?? GitHashAlgorithm.Sha1, capabilities, references);
+                return new ReferenceAdvertisement(algorithm ?? GitHashAlgorithm.Sha1, capabilities, references, shallow);
             }
 
             if (packet.Type != PacketType.Data)
@@ -72,22 +80,23 @@ internal sealed class ReferenceAdvertisement
                     line = line[..end];
                 }
 
-                algorithm = GetAlgorithm(capabilities);
+                algorithm = capabilities.GetHashAlgorithm();
             }
 
             if (!line.StartsWith("shallow "u8))
             {
                 AddReference(references, line, algorithm.Value);
             }
+            else if (ObjectId.TryParse(line["shallow ".Length..], out var id) && id.Algorithm == algorithm)
+            {
+                shallow.Add(id);
+            }
+            else
+            {
+                throw new GitInvalidDataException("The server sent a malformed reference.");
+            }
         }
     }
-
-    private static GitHashAlgorithm GetAlgorithm(ServerCapabilities capabilities) => capabilities.GetValue("object-format") switch
-    {
-        null or "sha1" => GitHashAlgorithm.Sha1,
-        "sha256" => GitHashAlgorithm.Sha256,
-        _ => throw new GitInvalidDataException("The server uses an unknown hash algorithm."),
-    };
 
     private static void AddReference(Dictionary<GitPath, ObjectId> references, ReadOnlySpan<byte> line, GitHashAlgorithm algorithm)
     {
