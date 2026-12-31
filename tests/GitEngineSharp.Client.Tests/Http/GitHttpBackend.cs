@@ -7,9 +7,17 @@ namespace GitEngineSharp.Client.Tests.Http;
 /// <summary>Serves a repository with the official "git http-backend", as a web server would through CGI.</summary>
 internal static class GitHttpBackend
 {
-    public static RequestDelegate Serve(TestRepository repository) => async context =>
+    public static RequestDelegate Serve(TestRepository repository)
     {
         repository.Git("config", "http.receivepack", "true");
+
+        // The repository has a working tree, unlike those of a real server.
+        repository.Git("config", "receive.denyCurrentBranch", "ignore");
+        return context => ServeAsync(repository, context);
+    }
+
+    private static async Task ServeAsync(TestRepository repository, HttpContext context)
+    {
         using var process = repository.StartProcess(
             new Dictionary<string, string>
             {
@@ -51,7 +59,7 @@ internal static class GitHttpBackend
             await context.Request.Body.CopyToAsync(process.StandardInput.BaseStream);
             process.StandardInput.Close();
         }
-    };
+    }
 
     private static async Task<string> ReadLineAsync(Stream stream)
     {

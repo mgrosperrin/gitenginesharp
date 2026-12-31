@@ -37,6 +37,11 @@ internal sealed class PushRequest
 
     public bool UsesSideBand { get; }
 
+    /// <summary>
+    /// Whether the end of the request may have left. Until then, the server cannot have applied it. After, only its answer tells.
+    /// </summary>
+    public bool MayBeApplied { get; private set; }
+
     /// <param name="server">What the server announced. Only capabilities that it has are requested.</param>
     /// <param name="commands">The changes: all or none are applied.</param>
     /// <param name="objects">The objects that the server lacks, without duplicates.</param>
@@ -105,6 +110,9 @@ internal sealed class PushRequest
         {
             await PackWriter.WriteAsync(output, _objects, _algorithm, cancellationToken).ConfigureAwait(false);
         }
+
+        MayBeApplied = true;
+        await output.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static void Validate(ReferenceAdvertisement server, IReadOnlyList<PushCommand> commands)
