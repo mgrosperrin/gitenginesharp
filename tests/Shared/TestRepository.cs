@@ -12,7 +12,8 @@ internal sealed class TestRepository : IDisposable
 
     public TestRepository(GitHashAlgorithm algorithm = GitHashAlgorithm.Sha1)
     {
-        Root = Directory.CreateTempSubdirectory("gitenginesharp-").FullName;
+        // On macOS, the temporary directory is reached through a link.
+        Root = GitEngineSharp.Files.RealPath.Resolve(Directory.CreateTempSubdirectory("gitenginesharp-").FullName);
         Path = System.IO.Path.Combine(Root, "repo");
         _emptyConfig = System.IO.Path.Combine(Root, "empty.config");
         Directory.CreateDirectory(Path);
@@ -41,6 +42,13 @@ internal sealed class TestRepository : IDisposable
         return exitCode == 0
             ? output
             : throw new InvalidOperationException($"git {string.Join(' ', arguments)}: {error}");
+    }
+
+    /// <summary>Runs Git, which may fail. Returns its exit code and its output.</summary>
+    public (int ExitCode, string Output) TryRun(params string[] arguments)
+    {
+        var (exitCode, output, _) = Start([], arguments);
+        return (exitCode, Encoding.UTF8.GetString(output));
     }
 
     private (int ExitCode, byte[] Output, string Error) Start(ReadOnlySpan<byte> input, string[] arguments)
