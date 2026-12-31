@@ -72,6 +72,21 @@ public class MergeBaseTests
     }
 
     [Fact]
+    public async Task Truncated_history_before_several_bases_does_not_matter()
+    {
+        // 1 - 2 - 3, then 4 and 5 come from 3, 6 and 7 merge both, and 8 and 9 come from them.
+        using var sample = await HistorySample.CreateAsync(
+            (1, []), (2, [1]), (3, [2]), (4, [3]), (5, [3]), (6, [4, 5]), (7, [5, 4]), (8, [6]), (9, [7]));
+        var ids = sample.Ids;
+        using var before = await sample.ReadTruncatedAsync(ids.Skip(1), new HashSet<ObjectId> { ids[1] });
+        Assert.Equal([ids[4], ids[3]], before.FindMergeBases(ids[7], ids[8], Cancellation));
+
+        // One of the bases could come from the other.
+        using var between = await sample.ReadTruncatedAsync(ids.Skip(2), new HashSet<ObjectId> { ids[2], ids[3] });
+        Assert.Throws<GitTruncatedHistoryException>(() => between.FindMergeBases(ids[7], ids[8], Cancellation));
+    }
+
+    [Fact]
     public async Task Long_crossed_histories_take_linear_time()
     {
         // Two branches that merge each other at each step.
