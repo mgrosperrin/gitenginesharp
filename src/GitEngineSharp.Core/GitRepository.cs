@@ -147,6 +147,21 @@ public sealed class GitRepository : IDisposable
         }
     }
 
+    /// <summary>Finds the merge bases of two commits, like "git merge-base --all": the best common ancestors.</summary>
+    /// <param name="firstId">A commit or an annotated tag.</param>
+    /// <param name="secondId">Another one.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The commits, the most recent first. There are several after crossed merges, and none for unrelated histories.</returns>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitTruncatedHistoryException">The history is truncated, and what is missing could change the result.</exception>
+    /// <exception cref="GitException">An ID does not designate a commit, or a commit is corrupted.</exception>
+    public IReadOnlyList<ObjectId> FindMergeBases(ObjectId firstId, ObjectId secondId, CancellationToken cancellationToken = default)
+    {
+        var graph = new CommitGraph(Objects);
+        return MergeBaseFinder.Find(
+            graph, graph.Resolve(firstId, cancellationToken), graph.Resolve(secondId, cancellationToken), cancellationToken);
+    }
+
     /// <summary>Releases the memory. The repository must no longer be used.</summary>
     public void Dispose()
     {
