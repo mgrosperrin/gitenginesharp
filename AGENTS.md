@@ -76,6 +76,7 @@ This convention takes precedence over any branch name suggested by a tool.
 - **Fuzzing**: for every parser of external data.
 - Isolate Git from the machine's configuration: `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL` pointing to an empty file, fixed identity and dates.
 - No external network access in pull request tests.
+- A test that takes minutes is marked `Explicit` and runs in the `Scheduled` workflow, never only on a developer's machine.
 
 ## Commands
 
