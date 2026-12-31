@@ -38,6 +38,8 @@ public class GitCommitTests
     [InlineData("<a@x> 1700000000 +0000", "", "a@x", 1700000000, 0)]
     [InlineData("A <a@x> 99999999999999999999 +0000", "A", "a@x", 0, 0)]
     [InlineData("A <a@x> 1700000000 +9999", "A", "a@x", 1700000000, 6039)]
+    [InlineData("A\t<a@x>\t1700000000\t+0100", "A", "a@x", 1700000000, 60)]
+    [InlineData("A\n B <a@x> 1 +0000", "", "", 0, 0)]
     [InlineData("A <a@x> 9223372036854775807 -1400", "A", "a@x", long.MaxValue, -840)]
     public void Malformed_identities_are_read_as_git_does(string line, string name, string email, long seconds, int offset)
     {
@@ -90,6 +92,57 @@ public class GitCommitTests
         Assert.Equal(id, commit.Id.ToString());
         Assert.Equal("\u00e9\n", commit.Message);
         Assert.Equal(new GitObjectHeader("encoding", "ISO-8859-1"), Assert.Single(commit.AdditionalHeaders));
+    }
+
+    [Theory]
+    [InlineData("utf-7")]
+    [InlineData("UTF-7")]
+    [InlineData("utf-16")]
+    [InlineData("utf-32")]
+    [InlineData("IBM037")]
+    [InlineData("unknown")]
+    [InlineData("")]
+    public void Encodings_that_git_cannot_use_are_ignored(string encoding)
+    {
+        var commit = GitCommit.Parse(Encoding.UTF8.GetBytes(
+            $"tree {Tree}\nauthor \u00c9 <a@x> 1 +0000\ncommitter C <c@x> 1 +0000\nencoding {encoding}\n\n\u00e9 + m\n"));
+
+        Assert.Equal("\u00c9", commit.Author.Name);
+        Assert.Equal("\u00e9 + m\n", commit.Message);
+    }
+
+    [Fact]
+    public void Undeclared_encoding_loses_no_byte()
+    {
+        var commit = GitCommit.Parse(Encoding.Latin1.GetBytes($"tree {Tree}\nauthor \u00c9 <a@x> 1 +0000\n\n\u00e9t\u00e9\n"));
+
+        Assert.Equal("\u00c9", commit.Author.Name);
+        Assert.Equal("\u00e9t\u00e9\n", commit.Message);
+    }
+
+    [Theory]
+    [InlineData("A\0 <a@x> 1 +0000")]
+    [InlineData("A <a<b> 1 +0000")]
+    [InlineData("A> <a@x> 1 +0000")]
+    [InlineData("A <a@x> 1 +9999")]
+    public void Malformed_identities_cannot_be_copied_into_another_commit(string line)
+    {
+        var parsed = GitCommit.Parse(Encoding.UTF8.GetBytes($"tree {Tree}\nauthor {line}\n\nm"));
+
+        Assert.Throws<ArgumentException>(() => GitCommit.Create(parsed.TreeId, [], parsed.Author, Identity, "m"));
+        Assert.Throws<ArgumentException>(() => GitCommit.Create(parsed.TreeId, [], Identity, parsed.Author, "m"));
+    }
+
+    [Fact]
+    public void Continuation_lines_do_not_forge_headers()
+    {
+        var parsed = GitCommit.Parse(Encoding.UTF8.GetBytes(
+            $"tree {Tree}\nauthor x\n committer Evil <e@x> 5 +0000\ncommitter C <c@x> 1 +0000\n\nm"));
+
+        var copy = GitCommit.Parse(GitCommit.Create(parsed.TreeId, [], parsed.Author, parsed.Committer, "m").Content);
+
+        Assert.Equal("C", copy.Committer.Name);
+        Assert.Empty(copy.AdditionalHeaders);
     }
 
     [Theory]

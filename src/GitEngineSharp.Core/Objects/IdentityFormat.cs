@@ -12,6 +12,8 @@ internal static class IdentityFormat
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    private static ReadOnlySpan<byte> WhiteSpace => " \t\r"u8;
+
     public static void Write(IBufferWriter<byte> writer, GitIdentity identity)
     {
         var offset = Math.Abs(identity.OffsetMinutes);
@@ -23,8 +25,11 @@ internal static class IdentityFormat
     }
 
     /// <summary>Reads an identity. Never fails: like Git, leaves empty what it cannot find.</summary>
-    public static GitIdentity Read(ReadOnlySpan<byte> line, Encoding encoding)
+    public static GitIdentity Read(ReadOnlySpan<byte> line, Encoding? encoding)
     {
+        // Like Git, ignores continuation lines: they must not be copied into another commit, where they would forge headers.
+        var end = line.IndexOf((byte)'\n');
+        line = end < 0 ? line : line[..end];
         var start = line.IndexOf((byte)'<');
         var length = start < 0 ? -1 : line[(start + 1)..].IndexOf((byte)'>');
         if (length < 0)
@@ -32,15 +37,15 @@ internal static class IdentityFormat
             return GitIdentity.Empty;
         }
 
-        var name = encoding.GetString(line[..start].TrimEnd((byte)' '));
-        var email = encoding.GetString(line.Slice(start + 1, length));
+        var name = GitText.Decode(line[..start].TrimEnd(WhiteSpace), encoding);
+        var email = GitText.Decode(line.Slice(start + 1, length), encoding);
         var (seconds, offset) = ReadDate(line[(line.LastIndexOf((byte)'>') + 1)..]);
         return new GitIdentity(name, email, seconds, offset);
     }
 
     private static (long Seconds, int OffsetMinutes) ReadDate(ReadOnlySpan<byte> text)
     {
-        text = text.TrimStart((byte)' ');
+        text = text.TrimStart(WhiteSpace);
         var digits = text.IndexOfAnyExceptInRange((byte)'0', (byte)'9');
         if (digits <= 0 || !Utf8Parser.TryParse(text[..digits], out long seconds, out _))
         {
@@ -48,7 +53,7 @@ internal static class IdentityFormat
         }
 
         // Git ignores a date without an offset.
-        text = text[digits..].TrimStart((byte)' ');
+        text = text[digits..].TrimStart(WhiteSpace);
         return !text.IsEmpty
             && (text[0] is (byte)'+' or (byte)'-')
             && Utf8Parser.TryParse(text, out int offset, out _)

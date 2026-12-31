@@ -37,6 +37,14 @@ internal sealed class TestRepository : IDisposable
     /// <summary>Runs Git and returns its exact output.</summary>
     public byte[] Run(ReadOnlySpan<byte> input, params string[] arguments)
     {
+        var (exitCode, output, error) = Start(input, arguments);
+        return exitCode == 0
+            ? output
+            : throw new InvalidOperationException($"git {string.Join(' ', arguments)}: {error}");
+    }
+
+    private (int ExitCode, byte[] Output, string Error) Start(ReadOnlySpan<byte> input, string[] arguments)
+    {
         var start = new ProcessStartInfo("git", arguments)
         {
             WorkingDirectory = Path,
@@ -73,9 +81,18 @@ internal sealed class TestRepository : IDisposable
         process.StandardInput.Close();
         Task.WaitAll(copy, error);
         process.WaitForExit();
-        return process.ExitCode == 0
-            ? output.ToArray()
-            : throw new InvalidOperationException($"git {string.Join(' ', arguments)}: {error.Result}");
+        return (process.ExitCode, output.ToArray(), error.Result);
+    }
+
+    /// <summary>Returns the IDs of the objects in which "git fsck --strict" finds an error.</summary>
+    public IReadOnlySet<string> GetFsckErrors()
+    {
+        // Git reports errors through its exit code and its error output.
+        var (_, _, error) = Start([], ["fsck", "--strict", "--no-dangling"]);
+        return error.Split('\n')
+            .Where(line => line.StartsWith("error in ", StringComparison.Ordinal))
+            .Select(line => line.Split(' ')[3].TrimEnd(':'))
+            .ToHashSet();
     }
 
     public void Dispose()

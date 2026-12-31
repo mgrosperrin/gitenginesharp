@@ -64,12 +64,12 @@ internal static class CommitFormat
             }
             else
             {
-                additional.Add(new GitObjectHeader(encoding.GetString(name), encoding.GetString(value)));
+                additional.Add(new GitObjectHeader(GitText.Decode(name, encoding), GitText.Decode(value, encoding)));
             }
         }
 
         return new CommitFields(
-            tree, [.. parents], author ?? GitIdentity.Empty, committer ?? GitIdentity.Empty, encoding.GetString(message), [.. additional]);
+            tree, [.. parents], author ?? GitIdentity.Empty, committer ?? GitIdentity.Empty, GitText.Decode(message, encoding), [.. additional]);
     }
 
     private static void WriteId(ArrayBufferWriter<byte> writer, ReadOnlySpan<byte> name, ObjectId id)
@@ -103,31 +103,18 @@ internal static class CommitFormat
         return id;
     }
 
-    private static Encoding FindEncoding(ReadOnlySpan<byte> headers)
+    private static Encoding? FindEncoding(ReadOnlySpan<byte> headers)
     {
         while (!headers.IsEmpty)
         {
             var (name, value) = ReadHeader(ref headers);
             if (name.SequenceEqual("encoding"u8))
             {
-                return GetEncoding(Encoding.ASCII.GetString(value));
+                return GitText.GetEncoding(Encoding.ASCII.GetString(value));
             }
         }
 
-        return Encoding.UTF8;
-    }
-
-    private static Encoding GetEncoding(string name)
-    {
-        try
-        {
-            return CodePagesEncodingProvider.Instance.GetEncoding(name) ?? Encoding.GetEncoding(name);
-        }
-        catch (ArgumentException)
-        {
-            // Unknown name: Git also shows the bytes as they are.
-            return Encoding.UTF8;
-        }
+        return null;
     }
 
     /// <summary>Reads a header. The next lines that start with a space belong to its value.</summary>

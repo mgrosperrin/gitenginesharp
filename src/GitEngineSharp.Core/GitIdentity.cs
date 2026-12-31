@@ -8,6 +8,9 @@ public sealed record GitIdentity
     // What Git removes at both ends of names and email addresses: control characters, spaces and this punctuation.
     private const string TrimmedPunctuation = ",:;<>\"\\'";
 
+    // Characters that would break the format of a commit or forge other headers.
+    private const string Forbidden = "<>\0\n";
+
     private static readonly long MinSeconds = DateTimeOffset.MinValue.ToUnixTimeSeconds();
     private static readonly long MaxSeconds = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
 
@@ -69,10 +72,22 @@ public sealed record GitIdentity
         }
     }
 
+    /// <summary>Checks an identity that may come from a malformed object, before writing it in another one.</summary>
+    internal void ThrowIfNotWritable(string parameterName)
+    {
+        if (Name.AsSpan().ContainsAny(Forbidden)
+            || Email.AsSpan().ContainsAny(Forbidden)
+            || UnixTimeSeconds < 0
+            || Math.Abs(OffsetMinutes) >= 100 * 60)
+        {
+            throw new ArgumentException("The identity comes from a malformed object and cannot be written.", parameterName);
+        }
+    }
+
     private static string Validate([NotNull] string? value, string parameterName)
     {
         ArgumentNullException.ThrowIfNull(value, parameterName);
-        if (value.AsSpan().ContainsAny("<>\0\n"))
+        if (value.AsSpan().ContainsAny(Forbidden))
         {
             throw new ArgumentException("The text contains '<', '>', NUL or a line feed.", parameterName);
         }

@@ -15,6 +15,7 @@ public sealed class GitTree : GitObject
     /// <param name="entries">The entries, in any order.</param>
     /// <param name="algorithm">The hash algorithm of the repository.</param>
     /// <returns>The tree.</returns>
+    /// <remarks>Names that could harm a checkout, such as "..", ".git" or their Windows and macOS variants, are refused.</remarks>
     /// <exception cref="ArgumentException">An entry is invalid, or two entries have the same name.</exception>
     public static GitTree Create(IEnumerable<GitTreeEntry> entries, GitHashAlgorithm algorithm = GitHashAlgorithm.Sha1)
     {
@@ -48,9 +49,9 @@ public sealed class GitTree : GitObject
 
     private static void Validate(GitTreeEntry entry, GitHashAlgorithm algorithm)
     {
-        if (entry.Name.IsEmpty || entry.Name.Bytes.ContainsAny((byte)'/', (byte)0))
+        if (!TreeNameRules.IsAllowed(entry.Name.Bytes, entry.Mode))
         {
-            throw new ArgumentException($"'{entry.Name}' is not a valid name for a tree entry.", nameof(entry));
+            throw new ArgumentException($"'{entry.Name}' is not allowed as the name of a tree entry.", nameof(entry));
         }
 
         if (entry.Mode is not (GitFileMode.Directory or GitFileMode.File or GitFileMode.Executable or GitFileMode.SymbolicLink or GitFileMode.Submodule))

@@ -42,7 +42,8 @@ public sealed class GitCommit : GitObject
     /// <param name="message">The message. As with Git, a line feed is added at the end if there is none.</param>
     /// <returns>The commit.</returns>
     /// <exception cref="ArgumentException">
-    /// An ID is null, repeated or uses another algorithm, or the message contains NUL or invalid Unicode.
+    /// An ID is null, repeated or uses another algorithm, the message contains NUL or invalid Unicode,
+    /// or an identity read from a malformed object cannot be written.
     /// </exception>
     public static GitCommit Create(
         ObjectId treeId,
@@ -53,7 +54,9 @@ public sealed class GitCommit : GitObject
     {
         ArgumentNullException.ThrowIfNull(parentIds);
         ArgumentNullException.ThrowIfNull(author);
+        author.ThrowIfNotWritable(nameof(author));
         ArgumentNullException.ThrowIfNull(committer);
+        committer.ThrowIfNotWritable(nameof(committer));
         ArgumentNullException.ThrowIfNull(message);
         if (treeId.IsNull)
         {
@@ -84,7 +87,10 @@ public sealed class GitCommit : GitObject
     /// <param name="content">The content of the object. It must not change afterwards.</param>
     /// <param name="algorithm">The hash algorithm of the repository.</param>
     /// <returns>The commit.</returns>
-    /// <remarks>As in Git, a missing or malformed author, committer or date gives an empty value, not an error.</remarks>
+    /// <remarks>
+    /// As in Git, a missing or malformed author, committer or date gives an empty value, not an error.
+    /// A text that is valid neither in the declared encoding nor in UTF-8 is read as Latin-1, so that no byte is lost.
+    /// </remarks>
     /// <exception cref="GitInvalidDataException">The content is not a commit.</exception>
     /// <exception cref="GitHashCollisionException">The content is part of a SHA-1 collision attack.</exception>
     public static GitCommit Parse(ReadOnlyMemory<byte> content, GitHashAlgorithm algorithm = GitHashAlgorithm.Sha1) =>
