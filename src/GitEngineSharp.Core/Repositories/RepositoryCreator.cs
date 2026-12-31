@@ -60,6 +60,12 @@ internal static class RepositoryCreator
             Fill(gitDirectory, isBare, hash, template, permissions);
             permissions?.Apply(gitDirectory);
 
+            // On Windows, Git does not use symbolic links unless the user asks for them.
+            if ((OperatingSystem.IsWindows() && configuration.GetBoolean("core.symlinks") != true) || !HasLinks(gitDirectory))
+            {
+                new GitConfiguration(new ConfigurationSources { CommonDirectory = gitDirectory, GitDirectory = gitDirectory }).Set("core.symlinks", "false");
+            }
+
             // The last file: without it, this is not a repository.
             WriteFile(Path.Join(gitDirectory, "HEAD"), $"ref: {head}\n", permissions);
         }
@@ -121,11 +127,6 @@ internal static class RepositoryCreator
         if (!isBare)
         {
             configuration.Set("core.logallrefupdates", "true");
-        }
-
-        if (!HasLinks(directory))
-        {
-            configuration.Set("core.symlinks", "false");
         }
 
         if (File.Exists(Path.Join(directory, "CoNfIg")))
