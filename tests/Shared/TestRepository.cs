@@ -57,7 +57,10 @@ internal sealed class TestRepository : IDisposable
     }
 
     /// <summary>Starts Git without waiting. The three standard streams are redirected.</summary>
-    public Process StartProcess(params string[] arguments)
+    public Process StartProcess(params string[] arguments) => StartProcess([], arguments);
+
+    /// <summary>Starts Git with additional variables, without waiting.</summary>
+    public Process StartProcess(Dictionary<string, string> variables, params string[] arguments)
     {
         var start = new ProcessStartInfo("git", arguments)
         {
@@ -82,7 +85,7 @@ internal sealed class TestRepository : IDisposable
         start.Environment["GIT_COMMITTER_EMAIL"] = "committer@example.com";
         start.Environment["GIT_COMMITTER_DATE"] = Date;
 
-        foreach (var (name, value) in Environment)
+        foreach (var (name, value) in Environment.Concat(variables))
         {
             start.Environment[name] = value;
         }

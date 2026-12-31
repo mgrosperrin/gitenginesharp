@@ -1,0 +1,420 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using GitEngineSharp.Http;
+using GitEngineSharp.Objects;
+using GitEngineSharp.Protocol;
+using GitEngineSharp.Tests;
+using Microsoft.AspNetCore.Http;
+
+namespace GitEngineSharp.Client.Tests.Http;
+
+public class HttpTransportTests
+{
+    private const string Secret = "s3cr3t-token";
+    private const string InfoRefs = "/repo/info/refs";
+
+    private static readonly GitCredentials Credentials = GitCredentials.Basic("user", Secret);
+
+    private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData(GitHashAlgorithm.Sha1)]
+    [InlineData(GitHashAlgorithm.Sha256)]
+    public async Task Push_reaches_the_official_server(GitHashAlgorithm algorithm)
+    {
+        using var repository = new TestRepository(algorithm);
+        await using var server = await TestServer.StartAsync(GitHttpBackend.Serve(repository));
+
+        // Large enough to be sent in many pieces.
+        var content = new byte[3_000_000];
+        new Random(1).NextBytes(content);
+        var files = new GitTreeBuilder(algorithm);
+        files.AddFile("large", content);
+        var tree = files.Build();
+        var identity = new GitIdentity("A", "a@x", DateTimeOffset.UnixEpoch);
+        var commit = GitCommit.Create(tree.Id, [], identity, identity, "m");
+
+        var report = await PushAsync(server, server.Uri, commit, tree);
+
+        Assert.Null(Assert.Single(report.Commands).Error);
+        Assert.Equal(commit.Id.ToString(), repository.Git("rev-parse", "refs/heads/pushed"));
+        repository.Git("fsck", "--strict", "--full");
+    }
+
+    [Theory]
+    [InlineData(401, "credentials were refused")]
+    [InlineData(403, "access is denied")]
+    [InlineData(404, "does not exist")]
+    [InlineData(500, "the request failed")]
+    public async Task Refusals_are_explained_without_the_secret(int status, string expected)
+    {
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            context.Response.StatusCode = status;
+            context.Response.ContentType = "text/plain; charset=utf-8";
+            await context.Response.WriteAsync($"No\u001b[2J way {context.Request.Headers.Authorization} {Secret}\n");
+        });
+
+        var error = await Assert.ThrowsAsync<GitHttpException>(() => ConnectAsync(server, Credentials));
+
+        Assert.Equal((HttpStatusCode)status, error.StatusCode);
+        Assert.Contains(expected, error.Message, StringComparison.Ordinal);
+        Assert.EndsWith("The server says: No?[2J way Basic *** ***", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Missing_credentials_are_explained()
+    {
+        await using var server = await TestServer.StartAsync(context =>
+        {
+            context.Response.StatusCode = 401;
+            return Task.CompletedTask;
+        });
+
+        Assert.Contains("credentials are required", (await Assert.ThrowsAsync<GitHttpException>(() => ConnectAsync(server, null))).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Refusal_of_the_upload_is_reported()
+    {
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            if (context.Request.Method == "GET")
+            {
+                await AdvertiseAsync(context);
+            }
+            else
+            {
+                context.Response.StatusCode = 403;
+            }
+        });
+
+        var error = await Assert.ThrowsAsync<GitHttpException>(() => ExchangeAsync(server));
+
+        Assert.Equal(HttpStatusCode.Forbidden, error.StatusCode);
+    }
+
+    [Fact]
+    public async Task Redirect_on_the_same_server_is_followed_and_kept()
+    {
+        var requests = new ConcurrentQueue<string>();
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            requests.Enqueue($"{context.Request.Method} {context.Request.Path} {context.Request.Headers.Authorization}");
+            if (context.Request.Path.StartsWithSegments("/repo", StringComparison.Ordinal))
+            {
+                context.Response.Redirect($"/moved{context.Request.Path}{context.Request.QueryString}");
+            }
+            else
+            {
+                await AnswerAsync(context);
+            }
+        });
+
+        await ExchangeAsync(server);
+
+        Assert.Equal(
+            [$"GET {InfoRefs} {Credentials.Header}", $"GET /moved{InfoRefs} {Credentials.Header}", $"POST /moved/repo/git-receive-pack {Credentials.Header}"],
+            requests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Credentials_are_never_sent_to_another_server(bool automaticRedirects)
+    {
+        var received = new ConcurrentQueue<string>();
+        await using var other = await TestServer.StartAsync(async context =>
+        {
+            received.Enqueue($"{context.Request.Method}{context.Request.Headers.Authorization}");
+            await AnswerAsync(context);
+        });
+        await using var server = await TestServer.StartAsync(context =>
+        {
+            context.Response.Redirect($"{other.Uri.AbsoluteUri.TrimEnd('/')}{context.Request.Path}{context.Request.QueryString}");
+            return Task.CompletedTask;
+        });
+        using var client = automaticRedirects ? TestServer.CreateRedirectingClient() : TestServer.CreateClient();
+
+        await ExchangeAsync(server, client);
+
+        Assert.Equal(["GET", "POST"], received);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Redirect_to_an_unencrypted_address_is_refused(bool automaticRedirects)
+    {
+        var received = 0;
+        await using var other = await TestServer.StartAsync(
+            async context =>
+            {
+                Interlocked.Increment(ref received);
+                await AnswerAsync(context);
+            },
+            encrypted: false);
+        await using var server = await TestServer.StartAsync(context =>
+        {
+            context.Response.Redirect($"{other.Uri.AbsoluteUri.TrimEnd('/')}{context.Request.Path}{context.Request.QueryString}");
+            return Task.CompletedTask;
+        });
+        using var client = automaticRedirects ? TestServer.CreateRedirectingClient() : TestServer.CreateClient();
+        foreach (var allowed in new[] { false, true })
+        {
+            using var transport = new HttpTransport(
+                new Uri(server.Uri, "repo"), Credentials, new GitHttpOptions { HttpClient = client, AllowUnencryptedHttp = allowed });
+
+            await Assert.ThrowsAsync<GitHttpException>(async () => await transport.ConnectAsync(GitService.ReceivePack, Cancellation));
+        }
+
+        Assert.Equal(0, received);
+    }
+
+    [Theory]
+    [InlineData("/sign-in?token=leak", "not a Git repository")]
+    [InlineData("/repo/info/refs?service=git-receive-pack", "too many times")]
+    public async Task Redirects_that_lead_nowhere_are_refused(string location, string expected)
+    {
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            if (context.Request.Path == "/sign-in")
+            {
+                await context.Response.WriteAsync("<html>");
+            }
+            else
+            {
+                context.Response.Redirect(location);
+            }
+        });
+
+        var error = await Assert.ThrowsAsync<GitHttpException>(() => ConnectAsync(server, Credentials));
+
+        Assert.Contains(expected, error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("leak", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(302)]
+    [InlineData(307)]
+    [InlineData(308)]
+    public async Task Upload_is_never_redirected(int status)
+    {
+        var uploads = 0;
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            if (context.Request.Method == "POST" && Interlocked.Increment(ref uploads) == 1)
+            {
+                await context.Request.Body.CopyToAsync(Stream.Null);
+                context.Response.StatusCode = status;
+                context.Response.Headers.Location = context.Request.Path.Value;
+            }
+            else
+            {
+                await AnswerAsync(context);
+            }
+        });
+        using var redirecting = TestServer.CreateRedirectingClient();
+
+        Assert.Contains("redirect", (await Assert.ThrowsAsync<GitHttpException>(() => ExchangeAsync(server))).Message, StringComparison.Ordinal);
+        uploads = 0;
+        await Assert.ThrowsAnyAsync<GitException>(() => ExchangeAsync(server, redirecting));
+    }
+
+    [Fact]
+    public async Task Redirect_cannot_forge_the_result_of_an_upload()
+    {
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            if (context.Request.Path == "/forged")
+            {
+                context.Response.ContentType = "application/x-git-receive-pack-result";
+                await context.Response.WriteAsync("0000");
+            }
+            else if (context.Request.Method == "POST")
+            {
+                await context.Request.Body.CopyToAsync(Stream.Null);
+                context.Response.Redirect("/forged");
+            }
+            else
+            {
+                await AdvertiseAsync(context);
+            }
+        });
+        using var client = TestServer.CreateRedirectingClient();
+
+        var error = await Assert.ThrowsAsync<GitHttpException>(() => ExchangeAsync(server, client));
+
+        Assert.Contains("redirected an upload", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Response_of_an_ordinary_site_is_refused()
+    {
+        await using var server = await TestServer.StartAsync(context => context.Response.WriteAsync("<html>"));
+
+        Assert.Contains("did not answer as a Git server", (await Assert.ThrowsAsync<GitHttpException>(() => ConnectAsync(server, null))).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("001e# service=git-upload-pack\n0000")]
+    [InlineData("001f# service=git-receive-pack\n0004")]
+    [InlineData("0000")]
+    [InlineData("")]
+    public async Task Wrong_service_is_refused(string body)
+    {
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            context.Response.ContentType = "application/x-git-receive-pack-advertisement";
+            await context.Response.WriteAsync(body);
+        });
+
+        await Assert.ThrowsAsync<GitInvalidDataException>(() => ConnectAsync(server, null));
+    }
+
+    [Fact]
+    public async Task Connection_lost_during_the_upload_is_an_error()
+    {
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            if (context.Request.Method == "GET")
+            {
+                await AdvertiseAsync(context);
+                return;
+            }
+
+            await context.Request.Body.ReadExactlyAsync(new byte[1000]);
+            context.Abort();
+        });
+
+        await Assert.ThrowsAnyAsync<HttpRequestException>(() => ExchangeAsync(server));
+    }
+
+    [Fact]
+    public async Task Connection_lost_during_the_answer_is_an_error()
+    {
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            if (context.Request.Method == "GET")
+            {
+                await AdvertiseAsync(context);
+                return;
+            }
+
+            await context.Request.Body.CopyToAsync(Stream.Null);
+            context.Response.ContentType = "application/x-git-receive-pack-result";
+            await context.Response.WriteAsync("00");
+            await context.Response.Body.FlushAsync();
+            context.Abort();
+        });
+
+        await Assert.ThrowsAnyAsync<IOException>(() => ExchangeAsync(server));
+    }
+
+    [Fact]
+    public async Task Upload_can_be_canceled()
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            if (context.Request.Method == "GET")
+            {
+                await AdvertiseAsync(context);
+                return;
+            }
+
+            await context.Request.Body.ReadExactlyAsync(new byte[1000]);
+            await cancellation.CancelAsync();
+            await Task.Delay(Timeout.Infinite, context.RequestAborted);
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ExchangeAsync(server, cancellationToken: cancellation.Token));
+    }
+
+    [Theory]
+    [InlineData("http://example.com/a")]
+    [InlineData("ftp://example.com/a")]
+    [InlineData("a/b")]
+    [InlineData("https://user:s3cr3t-token@example.com/a")]
+    [InlineData("https://example.com/a?token=s3cr3t-token")]
+    [InlineData("https://example.com/a#s3cr3t-token")]
+    public void Unsuitable_urls_are_refused_without_being_shown(string url)
+    {
+        var error = Assert.Throws<ArgumentException>(() => new HttpTransport(new Uri(url, UriKind.RelativeOrAbsolute), null, new GitHttpOptions()));
+
+        Assert.DoesNotContain(Secret, error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Unencrypted_http_works_if_it_is_allowed()
+    {
+        await using var server = await TestServer.StartAsync(AnswerAsync, encrypted: false);
+        using var transport = new HttpTransport(new Uri(server.Uri, "repo/"), null, new GitHttpOptions { AllowUnencryptedHttp = true });
+
+        await using var connection = await transport.ConnectAsync(GitService.ReceivePack, Cancellation);
+
+        Assert.Empty((await ReferenceAdvertisement.ReadAsync(new PacketReader(connection.Advertisement), Cancellation)).References);
+    }
+
+    private static async Task ConnectAsync(TestServer server, GitCredentials? credentials)
+    {
+        using var client = TestServer.CreateClient();
+        using var transport = new HttpTransport(new Uri(server.Uri, "repo"), credentials, new GitHttpOptions { HttpClient = client });
+        await using var connection = await transport.ConnectAsync(GitService.ReceivePack, Cancellation);
+    }
+
+    /// <summary>Connects, then sends more than what the buffers of the connection can hold.</summary>
+    private static async Task ExchangeAsync(TestServer server, HttpClient? client = null, CancellationToken? cancellationToken = null)
+    {
+        using var ownClient = TestServer.CreateClient();
+        using var transport = new HttpTransport(new Uri(server.Uri, "repo"), Credentials, new GitHttpOptions { HttpClient = client ?? ownClient });
+        var cancellation = cancellationToken ?? Cancellation;
+        await using var connection = await transport.ConnectAsync(GitService.ReceivePack, cancellation);
+        var response = await connection.ExchangeAsync(
+            async (output, cancellationToken) =>
+            {
+                for (var i = 0; i < 1000; i++)
+                {
+                    await output.WriteAsync(new byte[20_000], cancellationToken);
+                }
+            },
+            cancellation);
+        while (await response.ReadAsync(cancellation) is { IsCompleted: false } result)
+        {
+            response.AdvanceTo(result.Buffer.End);
+        }
+    }
+
+    private static async Task<PushReport> PushAsync(TestServer server, Uri uri, GitCommit commit, GitTreeSnapshot tree)
+    {
+        using var client = TestServer.CreateClient();
+        using var transport = new HttpTransport(new Uri(uri, "repo"), null, new GitHttpOptions { HttpClient = client });
+        await using var connection = await transport.ConnectAsync(GitService.ReceivePack, Cancellation);
+        var advertisement = await ReferenceAdvertisement.ReadAsync(new PacketReader(connection.Advertisement), Cancellation);
+        var request = PushRequest.Create(
+            advertisement, [new("refs/heads/pushed", ObjectId.Null(commit.Id.Algorithm), commit.Id)], [ObjectSource.FromObject(commit), .. tree.Objects]);
+        return await PushReport.ReadAsync(
+            await connection.ExchangeAsync(request.WriteAsync, Cancellation), request, new ServerMessages(), Cancellation);
+    }
+
+    private static async Task AnswerAsync(HttpContext context)
+    {
+        if (context.Request.Method == "GET")
+        {
+            await AdvertiseAsync(context);
+            return;
+        }
+
+        await context.Request.Body.CopyToAsync(Stream.Null);
+        context.Response.ContentType = "application/x-git-receive-pack-result";
+        await context.Response.WriteAsync("0000");
+    }
+
+    private static async Task AdvertiseAsync(HttpContext context)
+    {
+        context.Response.ContentType = "application/x-git-receive-pack-advertisement";
+        await context.Response.Body.WriteAsync(Encoding.ASCII.GetBytes(
+            $"001f# service=git-receive-pack\n0000004b{new string('0', 40)} capabilities^{{}}\0report-status\n0000"));
+    }
+}
