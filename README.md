@@ -19,6 +19,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Push of a new commit to a server over HTTPS, without a local repository | Available |
 | Tags created and deleted on a server over HTTPS, never replaced | Available |
 | Clone and fetch in memory over HTTPS: chosen branches, tags, limited depth | Available |
+| Comparison of two contents line by line, with the whitespace options of Git, written as hunks that `git apply` accepts | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
 
 This publishes a complete set of files to a branch without writing anything to disk. **Files of the branch that are not in the set are removed**, so use a branch that your application owns:
