@@ -19,6 +19,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Push of a new commit to a server over HTTPS, without a local repository | Available |
 | Tags created and deleted on a server over HTTPS, never replaced | Available |
 | History listed like `git log`: order, range, paths, first parent; a truncated history is reported | Available |
+| Nearest tag and number of commits, as `git describe` and `git rev-list --count` give them | Available |
 | Merge bases, as `git merge-base --all` gives them | Available |
 | Clone and fetch in memory over HTTPS: chosen branches, tags, limited depth | Available |
 | Comparison of two contents line by line, written as hunks that `git apply` accepts. The whitespace options of Git are available; as with Git, a patch made with them may not apply | Available |

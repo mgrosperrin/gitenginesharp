@@ -91,11 +91,15 @@ public class MergeBaseTests
     {
         // Two branches that merge each other at each step.
         const int Count = 50_000;
-        using var sample = await HistorySample.CreateAsync(
+        var (repository, ids) = await HistorySample.BuildAsync(
             [.. Enumerable.Range(1, Count).Select(i => ((long)(i / 2), i <= 2 ? Array.Empty<int>() : [i - 1 - (i % 2 == 0 ? 1 : 0), i - 2 - (i % 2 == 0 ? 1 : 0)]))]);
 
         var time = Stopwatch.StartNew();
-        Assert.Equal(2, sample.Repository.FindMergeBases(sample.Ids[^1], sample.Ids[^2], Cancellation).Count);
+        using (repository)
+        {
+            Assert.Equal(2, repository.FindMergeBases(ids[^1], ids[^2], Cancellation).Count);
+        }
+
         Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
     }
 }
