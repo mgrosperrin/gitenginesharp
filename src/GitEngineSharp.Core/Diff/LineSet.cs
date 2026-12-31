@@ -20,7 +20,10 @@ internal sealed class LineSet
     public int ContentLength => _content.Length;
 
     /// <summary>A line, with its line feed if it has one.</summary>
-    public ReadOnlyMemory<byte> this[int index] => _content[(index == 0 ? 0 : _ends[index - 1]).._ends[index]];
+    public ReadOnlyMemory<byte> this[int index] => GetContent(index, index + 1);
+
+    /// <summary>The content of lines that follow each other. The end is excluded.</summary>
+    public ReadOnlyMemory<byte> GetContent(int start, int end) => _content[GetPosition(start)..GetPosition(end)];
 
     public static LineSet Split(ReadOnlyMemory<byte> content)
     {
@@ -37,4 +40,6 @@ internal sealed class LineSet
 
         return new LineSet(content, ends);
     }
+
+    private int GetPosition(int line) => line == 0 ? 0 : _ends[line - 1];
 }
