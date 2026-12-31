@@ -106,7 +106,10 @@ public sealed class GitTextDiff
     /// <param name="output">Receives the hunks, or nothing if there is no change.</param>
     /// <param name="contextLines">The number of unchanged lines to write around the changes.</param>
     /// <param name="cancellationToken">Stops the writing.</param>
-    /// <remarks>When whitespace is ignored, unchanged lines are written as they are in the new content, as Git does.</remarks>
+    /// <remarks>
+    /// When whitespace is ignored, unchanged lines are written as they are in the new content, as Git does. They can then differ
+    /// from the old content, and "git apply" can refuse the patch. To get a patch that always applies, ignore nothing.
+    /// </remarks>
     public void WriteHunks(IBufferWriter<byte> output, int contextLines = 3, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(output);

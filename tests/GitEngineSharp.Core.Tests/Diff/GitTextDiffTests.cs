@@ -1,4 +1,5 @@
 using System.Buffers;
+using GitEngineSharp.Diff;
 
 namespace GitEngineSharp.Core.Tests.Diff;
 
@@ -192,6 +193,34 @@ public class GitTextDiffTests
         Assert.NotEmpty(GitTextDiff.Compare(old, @new, cancellationToken: timeout.Token).Changes);
     }
 
+    [Theory]
+    [InlineData(" ", 198)] // Long indentations.
+    [InlineData("", 0)] // One long run of blank lines.
+    public void Change_with_many_places_takes_bounded_time(string character, int width)
+    {
+        const int count = 500_000;
+        var line = string.Concat(Enumerable.Repeat(character, width)) + "\n";
+        var @new = DiffCorpus.Latin1(string.Concat(Enumerable.Repeat(line, count + 1)));
+
+        // Less than one second. Examining the surroundings of each place again took ten.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var diff = GitTextDiff.Compare(@new.AsMemory(line.Length), @new, cancellationToken: timeout.Token);
+
+        Assert.Equal(1, Assert.Single(diff.Changes).NewCount);
+    }
+
+    [Fact]
+    public void Placing_changes_can_be_canceled_while_it_reads_the_text()
+    {
+        using var source = new CancellationTokenSource();
+        using var content = new CancelingMemory("a\na\na\na\n"u8.ToArray(), source);
+        var lines = new LineSet(content.Memory, [2, 4, 6, 8]);
+        var placer = new ChangePlacer([0, 0, 0], [0, 0, 0, 0], (lines, lines));
+
+        Assert.Throws<OperationCanceledException>(() => placer.Place([new(0, 0, 0, 1)], source.Token));
+        Assert.Equal(1, content.ReadCount);
+    }
+
     [Fact]
     public void Comparison_and_writing_can_be_canceled()
     {
@@ -211,6 +240,29 @@ public class GitTextDiffTests
     {
         var lines = System.Text.Encoding.Latin1.GetString(content).Split('\n');
         return [.. lines[..^1].Select(l => l + "\n"), .. lines[^1].Length == 0 ? [] : new[] { lines[^1] }];
+    }
+
+    /// <summary>A content that cancels an operation as soon as it is read.</summary>
+    private sealed class CancelingMemory(byte[] content, CancellationTokenSource source) : MemoryManager<byte>
+    {
+        public int ReadCount { get; private set; }
+
+        public override Memory<byte> Memory => CreateMemory(content.Length);
+
+        public override Span<byte> GetSpan()
+        {
+            ReadCount++;
+            source.Cancel();
+            return content;
+        }
+
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+        public override void Unpin() => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+        }
     }
 
     /// <summary>The length of the longest common subsequence, computed in the simplest way.</summary>

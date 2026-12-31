@@ -34,7 +34,10 @@ internal sealed class RandomText(int seed)
             var starts = Enumerable.Range(0, @new.Count).Where(j => @new[j].EndsWith('{')).ToList();
             var start = starts.Count == 0 ? 0 : starts[_random.Next(starts.Count)];
             var close = new string(' ', starts.Count == 0 ? 0 : @new[start].Length - @new[start].TrimStart().Length) + "}";
-            var end = starts.Count == 0 ? 0 : @new.IndexOf(close, start) + 1;
+
+            // A previous edit may have removed the closing brace: the block then goes to the end.
+            var closeIndex = @new.IndexOf(close, start);
+            var end = starts.Count == 0 ? 0 : closeIndex < 0 ? @new.Count : closeIndex + 1;
             switch (_random.Next(5))
             {
                 case 0:
