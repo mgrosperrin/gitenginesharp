@@ -78,6 +78,32 @@ public sealed class GitRepository : IDisposable
     public GitBlob ReadBlob(ObjectId id, CancellationToken cancellationToken = default) =>
         Check(GitBlob.Create(Read(id, GitObjectType.Blob, cancellationToken), HashAlgorithm), id);
 
+    /// <summary>Reads an annotated tag.</summary>
+    /// <param name="id">The ID of the tag.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The tag. A signature is not verified.</returns>
+    /// <exception cref="GitObjectNotFoundException">The object is not in the repository.</exception>
+    /// <exception cref="GitException">The object is not a tag, or is corrupted.</exception>
+    public GitTag ReadTag(ObjectId id, CancellationToken cancellationToken = default) =>
+        Check(GitTag.Parse(Read(id, GitObjectType.Tag, cancellationToken), HashAlgorithm), id);
+
+    /// <summary>Finds the commit that a reference designates, whether directly or through an annotated tag.</summary>
+    /// <param name="id">The ID of a commit or a tag, such as <see cref="GitReference.TargetId"/>.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The commit, or null if the tag designates something else, such as a file.</returns>
+    /// <exception cref="GitObjectNotFoundException">The object is not in the repository.</exception>
+    /// <exception cref="GitException">A tag is corrupted.</exception>
+    public GitCommit? FindCommit(ObjectId id, CancellationToken cancellationToken = default)
+    {
+        var target = Objects.Peel(id, cancellationToken);
+        return Objects.FindType(target) switch
+        {
+            null => throw new GitObjectNotFoundException(target),
+            GitObjectType.Commit => ReadCommit(target, cancellationToken),
+            _ => null,
+        };
+    }
+
     /// <summary>Releases the memory. The repository must no longer be used.</summary>
     public void Dispose()
     {

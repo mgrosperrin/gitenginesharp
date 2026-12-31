@@ -27,7 +27,7 @@ public class ForgeTests
 
         // The state that was read first is out of date.
         var (commit, tree) = CreateVersion(before, "late");
-        Assert.Equal(GitPushStatus.BranchMoved, (await remote.PushAsync(commit, tree, before, Cancellation)).Status);
+        Assert.Equal(GitPushStatus.ReferenceMoved, (await remote.PushAsync(commit, tree, before, Cancellation)).Status);
 
         // What was published can be retrieved, first without its history.
         var options = new GitFetchOptions { Branches = ["gitenginesharp-tests"], Depth = 1 };

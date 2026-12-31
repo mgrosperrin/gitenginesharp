@@ -41,7 +41,8 @@ internal static class ObjectHeader
         hasher.Append(header[..Write(header, type, size)]);
     }
 
-    private static ReadOnlySpan<byte> GetName(GitObjectType type) => type switch
+    /// <summary>The name of a type in serialized objects.</summary>
+    public static ReadOnlySpan<byte> GetName(GitObjectType type) => type switch
     {
         GitObjectType.Commit => "commit"u8,
         GitObjectType.Tree => "tree"u8,

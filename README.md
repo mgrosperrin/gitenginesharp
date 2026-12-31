@@ -14,9 +14,10 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Feature | Status |
 |---|---|
 | Object IDs, SHA-1 with collision detection, SHA-256 | Available |
-| Blobs, trees and commits, read and written in memory with the same IDs as Git | Available |
+| Blobs, trees, commits and annotated tags, read and written in memory with the same IDs as Git | Available |
 | Complete trees built in memory, from contents or streams, with dangerous paths refused | Available |
 | Push of a new commit to a server over HTTPS, without a local repository | Available |
+| Tags created and deleted on a server over HTTPS, never replaced | Available |
 | Clone and fetch in memory over HTTPS: chosen branches, tags, limited depth | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
 
@@ -44,7 +45,7 @@ if (result.Status is not (GitPushStatus.Updated or GitPushStatus.AlreadyUpToDate
 }
 ```
 
-- Commits of someone else are never overwritten: if the branch changed after `GetBranchAsync`, it is left as it is and the status is `BranchMoved`.
+- Commits of someone else are never overwritten: if the branch changed after `GetBranchAsync`, it is left as it is and the status is `ReferenceMoved`.
 - A refusal by the server is a result, with its reason. If everything was sent but the answer was lost, `GitPushOutcomeUnknownException` says so: look for the commit in the history before you publish again.
 - Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet.
 - Credentials are sent only to the server of the URL, and are removed from error messages.

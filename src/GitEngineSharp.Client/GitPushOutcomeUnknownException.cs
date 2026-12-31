@@ -6,7 +6,7 @@ namespace GitEngineSharp;
 /// </summary>
 /// <remarks>
 /// Nothing is sent again automatically. Calling the method again with the same arguments never overwrites other commits, and gives
-/// <see cref="GitPushStatus.AlreadyUpToDate"/> if the branch points to the commit. With <see cref="GitPushStatus.BranchMoved"/>
+/// <see cref="GitPushStatus.AlreadyUpToDate"/> if the branch points to the commit. With <see cref="GitPushStatus.ReferenceMoved"/>
 /// or <see cref="GitPushStatus.Rejected"/>, the first push may still have succeeded, or be about to: look for the commit in
 /// the history before you build another one, otherwise the same change could be applied twice.
 /// </remarks>

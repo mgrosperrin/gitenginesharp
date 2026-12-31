@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO.Pipelines;
+using GitEngineSharp.Objects;
 using GitEngineSharp.Packs;
 
 namespace GitEngineSharp.Repositories;
@@ -29,6 +30,17 @@ internal sealed class MemoryObjectStore(GitHashAlgorithm algorithm) : IDisposabl
     /// <summary>Reads an object, or returns null if it is not there.</summary>
     public PackObject? Read(ObjectId id, CancellationToken cancellationToken) =>
         _locations.TryGetValue(id, out var location) ? location.Reader.Read(location.Offset, cancellationToken) : null;
+
+    /// <summary>Follows annotated tags up to what they designate. A cycle is impossible: an ID depends on what it designates.</summary>
+    public ObjectId Peel(ObjectId id, CancellationToken cancellationToken)
+    {
+        while (FindType(id) == GitObjectType.Tag)
+        {
+            id = TagFormat.ReadTarget(Read(id, cancellationToken)!.Value.Content.Span, Algorithm).Id;
+        }
+
+        return id;
+    }
 
     /// <summary>Receives a pack, without making its objects available yet.</summary>
     public async ValueTask<MemoryPack> ReceiveAsync(PipeReader input, PackLimits limits, CancellationToken cancellationToken)
