@@ -45,5 +45,22 @@ internal static class ReadmeExample
         }
 
         // </clone>
+        // <edit>
+        var branch = await remote.GetBranchAsync("main", cancellationToken);
+        await remote.FetchAsync(repository, new GitFetchOptions { Branches = ["main"], Depth = 1 }, cancellationToken);
+
+        var edit = GitTreeBuilder.FromCommit(repository, branch.CommitId!.Value, cancellationToken);
+        edit.SetFile("version.txt", "2.0.0\n"u8.ToArray());
+        edit.Remove("src/build.sh");
+        var newTree = edit.Build();
+        if (!newTree.IsUnchanged)
+        {
+            var ada = new GitIdentity("Ada", "ada@example.com", DateTimeOffset.Now);
+            var change = GitCommit.Create(newTree.Id, [branch.CommitId.Value], ada, ada, "Version 2.0.0");
+            var published = await remote.PushAsync(change, newTree, branch, cancellationToken);
+            Console.WriteLine(published.Status);
+        }
+
+        // </edit>
     }
 }

@@ -180,7 +180,7 @@ Objects and references are read through two abstractions, each with an in-memory
 
 The [README](../README.md#what-works-today) shows it in full.
 
-- The tree is the whole content of the branch: files that it does not contain are removed. Step 2.8 allows changing a few files.
+- The tree is the whole content of the branch: files that it does not contain are removed. `GitTreeBuilder.FromCommit` starts from the tree of an existing commit, in order to change some files. Only new objects are then sent, and `GitTreeSnapshot.IsUnchanged` tells that a commit would change nothing. `Clear` allows supplying a complete set of files with the same benefits.
 - `GitRemote.GetBranchAsync` gives the expected state of the branch, or its absence. If it has changed when `PushAsync` runs, the result says so and nothing is overwritten.
 - The last commit of the branch must be a parent of the new one. Replacing history comes later, with the protected force push.
 - A server rejection is a **result** (`Rejected`, with the reason). A network failure or an invalid response is an **exception**.
@@ -252,7 +252,7 @@ Version calculation is covered by step 3.9 ([#37](https://github.com/mgrosperrin
 
 ### Design points specific to some phases
 
-- **Phase 1**: the application supplies the complete tree for each version, all files are sent again, and an identical version still creates a commit. Step 2.8 ([#27](https://github.com/mgrosperrin/gitenginesharp/issues/27)) lifts these three limits.
+- **Phase 1**: the application supplies the complete tree for each version, all files are sent again, and an identical version still creates a commit. Step 2.8 ([#27](https://github.com/mgrosperrin/gitenginesharp/issues/27)) has lifted these three limits.
 - **Phase 2**: a truncated history is reported. Many CI systems fetch only the latest commits, which would give a wrong version number without warning.
 - **Phase 6**: rebase and cherry-pick also exist in memory. The application can know whether there will be a conflict before touching the working tree.
 - **Phase 7**: until this phase, an operation that should update a submodule fails with an explicit error.
