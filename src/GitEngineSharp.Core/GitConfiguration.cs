@@ -24,6 +24,9 @@ public sealed class GitConfiguration
     /// <summary>All the values, in the order in which they are read: the last one of a key takes precedence.</summary>
     public IReadOnlyList<GitConfigurationEntry> Entries => _snapshot.Entries;
 
+    /// <summary>The files that the configuration comes from, and what the environment says about the other ones.</summary>
+    internal ConfigurationSources Sources => _sources;
+
     /// <summary>The directory of the user for files such as "ignore", or null if it is unknown.</summary>
     internal string? UserDirectory => _sources.UserDirectory;
 

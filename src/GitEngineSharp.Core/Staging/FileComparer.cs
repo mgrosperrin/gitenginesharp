@@ -65,6 +65,24 @@ internal sealed class FileComparer
         return isSame ? FileComparison.Same : FileComparison.Unknown;
     }
 
+    /// <summary>Gives the mode that "git add" would store for a file: that of its entry if the file system cannot tell.</summary>
+    /// <param name="known">The mode of the entry, or none if there is no entry.</param>
+    /// <param name="actual">The mode of the file.</param>
+    public GitFileMode GetStoredMode(GitFileMode known, GitFileMode actual)
+    {
+        if (actual is not (GitFileMode.File or GitFileMode.Executable) || (known != GitFileMode.SymbolicLink && _trustsExecutableBit))
+        {
+            return actual;
+        }
+
+        return known switch
+        {
+            GitFileMode.SymbolicLink when !_hasSymbolicLinks => known,
+            GitFileMode.File or GitFileMode.Executable => known,
+            _ => _trustsExecutableBit ? actual : GitFileMode.File,
+        };
+    }
+
     private static ObjectId GetEmptyBlob(GitHashAlgorithm algorithm) => algorithm == GitHashAlgorithm.Sha1 ? EmptyBlobs.Sha1 : EmptyBlobs.Sha256;
 
     private bool HasSameMode(GitFileMode expected, GitFileMode actual) => expected switch
