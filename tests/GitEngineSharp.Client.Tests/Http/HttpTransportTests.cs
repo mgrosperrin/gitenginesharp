@@ -64,6 +64,68 @@ public class HttpTransportTests
     }
 
     [Fact]
+    public async Task Truncated_explanation_never_shows_a_part_of_the_secret()
+    {
+        for (var padding = 1980; padding < 2120; padding++)
+        {
+            var text = $"{Secret} {new string('x', padding)}{Secret}{new string('y', 200)}";
+            await using var server = await TestServer.StartAsync(async context =>
+            {
+                context.Response.StatusCode = 401;
+                context.Response.ContentType = "text/plain";
+                await context.Response.WriteAsync(text);
+            });
+
+            var error = await Assert.ThrowsAsync<GitHttpException>(() => ConnectAsync(server, Credentials));
+
+            Assert.Contains("The server says: *** xxx", error.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("s3c", error.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Secret_sent_back_in_a_redirect_is_not_shown()
+    {
+        await using var server = await TestServer.StartAsync(context =>
+        {
+            if (context.Request.Path.StartsWithSegments("/repo", StringComparison.Ordinal))
+            {
+                context.Response.Redirect($"/x/{Secret}");
+            }
+
+            return Task.CompletedTask;
+        });
+
+        var error = await Assert.ThrowsAsync<GitHttpException>(() => ConnectAsync(server, Credentials));
+
+        Assert.Contains("/x/***", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Secret, error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Secret_sent_back_in_an_invalid_header_is_not_shown()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var answering = Task.Run(
+            async () =>
+            {
+                using var client = await listener.AcceptTcpClientAsync(Cancellation);
+                await client.GetStream().ReadAtLeastAsync(new byte[4096], 1, cancellationToken: Cancellation);
+                await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nBad {Secret}\r\n\r\n"), Cancellation);
+            },
+            Cancellation);
+        using var transport = new HttpTransport(
+            new Uri($"http://{listener.LocalEndpoint}/repo"), Credentials, new GitHttpOptions { AllowUnencryptedHttp = true });
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(async () => await transport.ConnectAsync(GitService.ReceivePack, Cancellation));
+
+        await answering;
+        Assert.DoesNotContain(Secret, error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("***", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Missing_credentials_are_explained()
     {
         await using var server = await TestServer.StartAsync(context =>
@@ -140,6 +202,52 @@ public class HttpTransportTests
         await ExchangeAsync(server, client);
 
         Assert.Equal(["GET", "POST"], received);
+    }
+
+    [Fact]
+    public async Task Default_authorization_of_the_client_is_never_sent_to_another_server()
+    {
+        var received = 0;
+        await using var other = await TestServer.StartAsync(async context =>
+        {
+            Interlocked.Increment(ref received);
+            await AnswerAsync(context);
+        });
+        await using var server = await TestServer.StartAsync(context =>
+        {
+            context.Response.Redirect($"{other.Uri.AbsoluteUri.TrimEnd('/')}{context.Request.Path}{context.Request.QueryString}");
+            return Task.CompletedTask;
+        });
+        using var client = TestServer.CreateClient();
+        client.DefaultRequestHeaders.Add("Authorization", "Bearer application");
+
+        await Assert.ThrowsAsync<GitHttpException>(() => ExchangeAsync(server, client));
+
+        Assert.Equal(0, received);
+    }
+
+    [Fact]
+    public async Task Credentials_are_sent_again_if_the_client_followed_a_redirect_on_the_same_server()
+    {
+        // GitLab does this for a URL without ".git".
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            if (context.Request.Path == InfoRefs)
+            {
+                context.Response.Redirect($"/repo.git/info/refs{context.Request.QueryString}");
+            }
+            else if (context.Request.Headers.Authorization.Count == 0)
+            {
+                context.Response.StatusCode = 401;
+            }
+            else
+            {
+                await AnswerAsync(context);
+            }
+        });
+        using var client = TestServer.CreateRedirectingClient();
+
+        await ExchangeAsync(server, client);
     }
 
     [Theory]

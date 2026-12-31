@@ -39,4 +39,16 @@ public class GitCredentialsTests
 
         Assert.DoesNotContain("secr", error.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Every_form_of_the_secrets_is_hidden()
+    {
+        var basic = GitCredentials.Basic("a-token-used-as-a-name", "p/w&d");
+        var bearer = GitCredentials.Bearer("a+b/c=");
+
+        Assert.Equal(
+            "user *** p=*** q=*** ***",
+            basic.Redact($"user a-token-used-as-a-name p=p/w&d q=p%2Fw%26d {basic.Header.Parameter}"));
+        Assert.Equal("*** ***", bearer.Redact("a+b/c= a%2Bb%2Fc%3D"));
+    }
 }

@@ -9,7 +9,9 @@ public sealed record GitHttpOptions
     /// </summary>
     /// <remarks>
     /// Its <see cref="HttpClient.Timeout"/> covers the whole upload: 100 seconds by default, which is short for a large
-    /// push. If its handler follows redirects by itself, which is the default, credentials are not sent after a redirect.
+    /// push. The client that the library creates has no such limit: use a cancellation token.
+    /// Its default headers are sent to every server reached, including after a redirect, so they must not contain secrets.
+    /// A default "Authorization" header is detected: a redirect to another server is then refused.
     /// </remarks>
     public HttpClient? HttpClient { get; init; }
 

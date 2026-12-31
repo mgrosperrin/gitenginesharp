@@ -69,6 +69,18 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
 
     public async ValueTask<IGitConnection> ConnectAsync(GitService service, CancellationToken cancellationToken)
     {
+        try
+        {
+            return await OpenAsync(service, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (_credentials?.IsShownBy(e) == true)
+        {
+            throw _credentials.Redact(e);
+        }
+    }
+
+    private async ValueTask<Connection> OpenAsync(GitService service, CancellationToken cancellationToken)
+    {
         var name = service == GitService.ReceivePack ? "git-receive-pack" : "git-upload-pack";
         var suffix = $"{InfoRefs}?service={name}";
         var requested = new Uri(_repository.AbsoluteUri.TrimEnd('/') + suffix);
@@ -109,13 +121,24 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
             var reached = response.RequestMessage?.RequestUri ?? location;
             if (!IsRedirect(response.StatusCode) || response.Headers.Location is not { } next)
             {
-                if (IsSafeRedirect(location, reached))
+                if (!IsSafeRedirect(location, reached))
+                {
+                    response.Dispose();
+                    throw CreateUnsafeRedirectException(location, reached);
+                }
+
+                // .NET removes the credentials when it follows a redirect, even on the same server.
+                if (response.StatusCode != HttpStatusCode.Unauthorized
+                    || reached == location
+                    || !CanSendCredentials(reached)
+                    || redirects == MaxRedirects)
                 {
                     return (response, reached);
                 }
 
                 response.Dispose();
-                throw CreateUnsafeRedirectException(location, reached);
+                location = reached;
+                continue;
             }
 
             response.Dispose();
@@ -140,13 +163,21 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
         request.Headers.UserAgent.Add(UserAgent);
 
         // The credentials were given for one server: no other receives them, even if this one says so.
-        if (_credentials is not null && IsSameOrigin(uri, _repository))
+        if (CanSendCredentials(uri))
         {
-            request.Headers.Authorization = _credentials.Header;
+            request.Headers.Authorization = _credentials!.Header;
+        }
+        else if (!IsSameOrigin(uri, _repository) && _client.DefaultRequestHeaders.NonValidated.Contains("Authorization"))
+        {
+            request.Dispose();
+            throw new GitHttpException(
+                $"The repository redirects to {Show(uri)}, which would receive the default Authorization header of the HTTP client.");
         }
 
         return request;
     }
+
+    private bool CanSendCredentials(Uri uri) => _credentials is not null && IsSameOrigin(uri, _repository);
 
     private Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
         _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -192,13 +223,13 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
 
     private async ValueTask<string> DescribeErrorAsync(HttpResponseMessage response, Uri uri, CancellationToken cancellationToken)
     {
-        var sentCredentials = _credentials is not null && IsSameOrigin(uri, _repository);
         var reason = response.StatusCode switch
         {
-            HttpStatusCode.Unauthorized when sentCredentials => "the credentials were refused",
+            HttpStatusCode.Unauthorized when CanSendCredentials(uri) => "the credentials were refused",
             HttpStatusCode.Unauthorized when _credentials is not null =>
                 "credentials are required, but they are not sent after a redirect to another server",
             HttpStatusCode.Unauthorized => "credentials are required",
+            HttpStatusCode.NonAuthoritativeInformation => "the server asks to sign in, so the credentials are missing or refused",
             HttpStatusCode.Forbidden => "access is denied",
             HttpStatusCode.NotFound => "the repository does not exist, or the credentials do not give access to it",
             _ when IsRedirect(response.StatusCode) => "a redirect is not accepted here",
@@ -214,10 +245,18 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
         {
             // Servers such as GitHub explain the reason in plain text.
             var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var buffer = new byte[MaxErrorLength];
+            var margin = _credentials?.MaxSecretLength ?? 0;
+            var buffer = new byte[MaxErrorLength + margin];
             var length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
-            var text = Encoding.UTF8.GetString(buffer, 0, length).Trim();
-            text = UntrustedText.Neutralize(_credentials?.Redact(text) ?? text);
+            var text = Encoding.UTF8.GetString(buffer, 0, length);
+            text = _credentials?.Redact(text) ?? text;
+            if (length == buffer.Length)
+            {
+                // The end can be the start of a secret, which is not recognized.
+                text = text[..Math.Max(0, text.Length - margin)];
+            }
+
+            text = UntrustedText.Neutralize(text.Trim());
             return text.Length == 0 ? message : $"{message} The server says: {text}";
         }
         catch (Exception e) when (e is IOException or HttpRequestException)
@@ -243,10 +282,31 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
         HttpTransport transport, HttpResponseMessage advertisementResponse, PipeReader advertisement, Uri uri, string service) : IGitConnection
     {
         private readonly List<IDisposable> _responses = [advertisementResponse];
+        private readonly List<PipeReader> _readers = [advertisement];
 
         public PipeReader Advertisement => advertisement;
 
         public async ValueTask<PipeReader> ExchangeAsync(
+            Func<PipeWriter, CancellationToken, ValueTask> writeRequest, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await SendAsync(writeRequest, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (transport._credentials?.IsShownBy(e) == true)
+            {
+                throw transport._credentials.Redact(e);
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            _readers.ForEach(r => r.Complete());
+            _responses.ForEach(r => r.Dispose());
+            return ValueTask.CompletedTask;
+        }
+
+        private async ValueTask<PipeReader> SendAsync(
             Func<PipeWriter, CancellationToken, ValueTask> writeRequest, CancellationToken cancellationToken)
         {
             using var request = transport.CreateRequest(HttpMethod.Post, uri);
@@ -262,13 +322,9 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
             }
 
             await transport.ThrowIfUnexpectedAsync(response, uri, $"application/x-{service}-result", cancellationToken).ConfigureAwait(false);
-            return PipeReader.Create(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false));
-        }
-
-        public ValueTask DisposeAsync()
-        {
-            _responses.ForEach(r => r.Dispose());
-            return ValueTask.CompletedTask;
+            var result = PipeReader.Create(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false));
+            _readers.Add(result);
+            return result;
         }
     }
 
