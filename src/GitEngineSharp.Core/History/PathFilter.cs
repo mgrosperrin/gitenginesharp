@@ -7,12 +7,12 @@ namespace GitEngineSharp.History;
 internal sealed class PathFilter
 {
     private readonly IObjectStore _store;
-    private readonly ReadOnlyMemory<byte>[][] _paths;
+    private readonly GitPath[][] _paths;
 
     public PathFilter(IObjectStore store, IEnumerable<GitPath> paths)
     {
         _store = store;
-        _paths = [.. paths.Select(Split)];
+        _paths = [.. paths.Select(PathParts.Split)];
     }
 
     /// <param name="left">A tree, or null for an empty one.</param>
@@ -21,11 +21,11 @@ internal sealed class PathFilter
     public bool AreSame(ObjectId? left, ObjectId right, CancellationToken cancellationToken) =>
         left == right || _paths.All(p => AreSame(left, right, p, cancellationToken));
 
-    private bool AreSame(ObjectId? left, ObjectId? right, ReadOnlyMemory<byte>[] path, CancellationToken cancellationToken)
+    private bool AreSame(ObjectId? left, ObjectId? right, GitPath[] path, CancellationToken cancellationToken)
     {
         for (var i = 0; i < path.Length && left != right; i++)
         {
-            var (x, y) = (Find(left, path[i].Span, cancellationToken), Find(right, path[i].Span, cancellationToken));
+            var (x, y) = (Find(left, path[i], cancellationToken), Find(right, path[i], cancellationToken));
             if (i == path.Length - 1)
             {
                 return x?.Id == y?.Id && x?.Mode == y?.Mode;
@@ -37,7 +37,7 @@ internal sealed class PathFilter
         return true;
     }
 
-    private GitTreeEntry? Find(ObjectId? tree, ReadOnlySpan<byte> name, CancellationToken cancellationToken)
+    private GitTreeEntry? Find(ObjectId? tree, GitPath name, CancellationToken cancellationToken)
     {
         if (tree is not { } id)
         {
@@ -47,7 +47,7 @@ internal sealed class PathFilter
         var value = _store.Read(id, cancellationToken) ?? throw new GitObjectNotFoundException(id);
         foreach (var entry in TreeFormat.Read(value.Content, _store.Algorithm))
         {
-            if (entry.Name.Bytes.SequenceEqual(name))
+            if (entry.Name == name)
             {
                 return entry;
             }
@@ -57,28 +57,4 @@ internal sealed class PathFilter
     }
 
     private static ObjectId? GetTree(GitTreeEntry? entry) => entry is { Mode: GitFileMode.Directory } ? entry.Value.Id : null;
-
-    private static ReadOnlyMemory<byte>[] Split(GitPath path)
-    {
-        // A final "/" is allowed, as in Git.
-        var rest = path.Bytes is [.. var start, (byte)'/'] ? path.Memory[..start.Length] : path.Memory;
-        var parts = new List<ReadOnlyMemory<byte>>();
-        while (true)
-        {
-            var end = rest.Span.IndexOf((byte)'/');
-            var part = end < 0 ? rest : rest[..end];
-            if (part.IsEmpty || part.Span.SequenceEqual("."u8) || part.Span.SequenceEqual(".."u8))
-            {
-                throw new ArgumentException($"'{path}' is not a path from the root of the repository.", nameof(path));
-            }
-
-            parts.Add(part);
-            if (end < 0)
-            {
-                return [.. parts];
-            }
-
-            rest = rest[(end + 1)..];
-        }
-    }
 }
