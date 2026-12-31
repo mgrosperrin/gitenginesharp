@@ -108,11 +108,11 @@ internal sealed class ContentComparer
         return !support.IsSupported;
     }
 
-    /// <summary>Counts what tells whether a file is a text. The rest is not read once it is known to be binary.</summary>
+    /// <summary>Counts what tells whether a file is a text. The rest is not read once it would change nothing.</summary>
     private static TextStatistics Measure(FileStream stream, byte[] buffer, int read, CancellationToken cancellationToken)
     {
         var counter = new TextCounter();
-        while (read > 0 && !counter.IsBinary)
+        while (read > 0 && !counter.IsDecided)
         {
             cancellationToken.ThrowIfCancellationRequested();
             counter.Append(buffer.AsSpan(0, read));

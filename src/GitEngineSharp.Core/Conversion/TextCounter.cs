@@ -11,8 +11,11 @@ internal struct TextCounter
     private bool _hasNull;
     private byte _last;
 
-    /// <summary>Whether the content is binary whatever follows.</summary>
-    public readonly bool IsBinary => _hasNull || _cr > 0;
+    /// <summary>
+    /// Whether what follows can no longer change what must be done with the content: it is binary, and has a CRLF, which is converted if an
+    /// attribute says that it is a text.
+    /// </summary>
+    public readonly bool IsDecided => _crlf > 0 && (_hasNull || _cr > 0);
 
     public void Append(ReadOnlySpan<byte> content)
     {

@@ -169,14 +169,32 @@ public sealed class SubmoduleSettingsTests : IDisposable
         Assert.Contains("too large", Assert.Throws<GitInvalidDataException>(() => _git.GetStatus()).Message, StringComparison.Ordinal);
         _git.Git("reset", "-q");
 
+    }
+
+    [Fact]
+    public void Unusable_file_of_submodules_hides_nothing()
+    {
+        _git.Git("-C", "sub", "checkout", "-q", "HEAD~1");
+        var path = Path.Join(_git.Path, ".gitmodules");
         Directory.CreateDirectory(path);
-        Assert.Throws<GitInvalidDataException>(() => _git.GetStatus());
+        Assert.True(IsShown());
+        Check("directory");
         Directory.Delete(path);
+
+        // Markers of a conflict.
+        var id = _git.GitWithInput(Encoding.ASCII.GetBytes(AllInFile), "hash-object", "-w", "--stdin").Trim();
+        _git.GitWithInput(Encoding.ASCII.GetBytes($"100644 {id} 2\t.gitmodules\n100644 {id} 3\t.gitmodules\n"), "update-index", "--index-info");
+        WriteModules($"<<<<<<< ours\n{AllInFile}=======\n>>>>>>> theirs\n");
+        Assert.True(IsShown());
+        Assert.Contains("sub", _git.Git("status", "--porcelain"), StringComparison.Ordinal);
+        _git.Git("rm", "-q", "--cached", ".gitmodules");
+        File.Delete(path);
+
         if (!OperatingSystem.IsWindows())
         {
             File.WriteAllText(Path.Join(_git.Root, "outside"), AllInFile);
             File.CreateSymbolicLink(path, "../outside");
-            Assert.Throws<GitInvalidDataException>(() => _git.GetStatus());
+            Assert.True(IsShown());
         }
     }
 

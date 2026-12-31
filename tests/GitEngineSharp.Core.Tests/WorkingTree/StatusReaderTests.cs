@@ -575,6 +575,18 @@ public sealed class StatusReaderTests : IDisposable
     }
 
     [Fact]
+    public void Line_endings_after_a_binary_beginning_are_converted_if_an_attribute_requires_it()
+    {
+        _git.WriteFile(".gitattributes", "f text\n");
+        _git.WriteFile("f", "a\0b\r" + new string('x', 200_000) + "\n");
+        _git.Git("add", ".");
+        _git.Git("commit", "-q", "-m", "1");
+        _git.WriteFile("f", "a\0b\r" + new string('x', 200_000) + "\r\n");
+        _git.Git("update-index", "-q", "--refresh");
+        Assert.True(_git.GetStatus().IsClean);
+    }
+
+    [Fact]
     public void Comparison_of_a_large_text_can_be_canceled()
     {
         _git.Git("config", "core.autocrlf", "true");

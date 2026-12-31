@@ -8,6 +8,7 @@ namespace GitEngineSharp.WorkingTree;
 /// <summary>
 /// Tells which changes of each submodule the settings hide. The configuration takes precedence over ".gitmodules", which takes precedence
 /// over "diff.ignoreSubmodules". As in Git, the name of a submodule is only known if ".gitmodules" gives its path. Several threads can use it.
+/// If ".gitmodules" is not an ordinary file, or is in conflict and cannot be read, it hides nothing: more changes are then shown, never less.
 /// </summary>
 /// <param name="repository">The repository, which must have a working tree.</param>
 /// <param name="objects">Its objects.</param>
@@ -40,7 +41,7 @@ internal sealed class SubmoduleSettings(
         var byName = new Dictionary<string, Submodule>();
         var byPath = new Dictionary<GitPath, Submodule>();
         var content = ReadFile(files) ?? ReadObject(objects, index, readHeadTree) ?? [];
-        foreach (var entry in ConfigurationFile.Parse(content, Path.Join(repository.WorkTree, FileName)).Entries)
+        foreach (var entry in Parse(content, Path.Join(repository.WorkTree, FileName), index))
         {
             if (entry.Section?.Name is not { } section
                 || !section.StartsWith(SectionPrefix, StringComparison.Ordinal)
@@ -77,6 +78,19 @@ internal sealed class SubmoduleSettings(
         return byPath;
     }
 
+    private static List<ConfigurationFile.Entry> Parse(byte[] content, string path, StagingIndex index)
+    {
+        try
+        {
+            return ConfigurationFile.Parse(content, path).Entries;
+        }
+        catch (GitInvalidDataException) when (index.Find(FileName, stage: 2) is not null || index.Find(FileName, stage: 3) is not null)
+        {
+            // It contains the markers of the conflict.
+            return [];
+        }
+    }
+
     private static byte[]? ReadFile(WorkingTreeFiles files)
     {
         if (files.Read(FileName) is not { } state)
@@ -84,11 +98,11 @@ internal sealed class SubmoduleSettings(
             return null;
         }
 
-        // Git documents that it does not accept a link, which could lead anywhere.
+        // Git documents that it does not accept a link, which could lead anywhere, although some versions follow it.
         var path = files.GetFullPath(FileName);
         return state.Mode is GitFileMode.File or GitFileMode.Executable && !(state.Stamp.Size == 0 && SpecialFile.IsSpecial(path))
             ? ConfigurationLoader.ReadFile(path, MaxLength)
-            : throw CreateNotFile();
+            : [];
     }
 
     /// <summary>Reads what the index has or, failing that, the last commit.</summary>
@@ -104,16 +118,14 @@ internal sealed class SubmoduleSettings(
 
         if (mode is not (GitFileMode.File or GitFileMode.Executable))
         {
-            throw CreateNotFile();
+            return [];
         }
 
         var value = objects.Read(id, CancellationToken.None) ?? throw new GitObjectNotFoundException(id);
-        return value.Type != GitObjectType.Blob ? throw CreateNotFile()
+        return value.Type != GitObjectType.Blob ? throw new GitInvalidDataException($"The object of '{FileName}' is not a file.")
             : value.Content.Length > MaxLength ? throw new GitInvalidDataException($"The file '{FileName}' is too large.")
             : value.Content.ToArray();
     }
-
-    private static GitInvalidDataException CreateNotFile() => new($"'{FileName}' is not an ordinary file.");
 
     /// <summary>Whether a name is accepted. As in Git, one that could designate another directory is left out.</summary>
     private static bool IsValidName(string name) =>
