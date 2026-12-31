@@ -2,7 +2,7 @@
 
 A Git client library written entirely in .NET 11. No native dependency: it runs wherever .NET runs, without an installed `git` or `ssh`.
 
-> **Status: under construction.** Files can be published to a server over HTTPS. Local repositories cannot be opened yet. The design is in [`docs/plan.md`](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) and progress is tracked in the [1.0.0 milestone](https://github.com/mgrosperrin/gitenginesharp/milestone/1).
+> **Status: under construction.** Files can be published to a server and repositories retrieved in memory, over HTTPS. Local repositories cannot be opened yet. The design is in [`docs/plan.md`](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) and progress is tracked in the [1.0.0 milestone](https://github.com/mgrosperrin/gitenginesharp/milestone/1).
 
 | Package | Content |
 |---|---|
@@ -17,6 +17,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Blobs, trees and commits, read and written in memory with the same IDs as Git | Available |
 | Complete trees built in memory, from contents or streams, with dangerous paths refused | Available |
 | Push of a new commit to a server over HTTPS, without a local repository | Available |
+| Clone and fetch in memory over HTTPS: chosen branches, tags, limited depth | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
 
 This publishes a complete set of files to a branch without writing anything to disk. **Files of the branch that are not in the set are removed**, so use a branch that your application owns:
@@ -47,6 +48,21 @@ if (result.Status is not (GitPushStatus.Updated or GitPushStatus.AlreadyUpToDate
 - A refusal by the server is a result, with its reason. If everything was sent but the answer was lost, `GitPushOutcomeUnknownException` says so: look for the commit in the history before you publish again.
 - Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet.
 - Credentials are sent only to the server of the URL, and are removed from error messages.
+
+This retrieves the last commit of a branch, in memory too, and lists its files:
+
+```csharp
+using var repository = await remote.CloneAsync(new GitFetchOptions { Branches = ["main"], Depth = 1 }, cancellationToken);
+var latest = repository.ReadCommit(repository.Head.TargetId!.Value, cancellationToken);
+foreach (var entry in repository.ReadTree(latest.TreeId, cancellationToken).Entries)
+{
+    Console.WriteLine($"{entry.Mode} {entry.Name}");
+}
+```
+
+- The references are those of `git clone`: `refs/remotes/origin/main`, `refs/tags/v1` and so on. `FetchAsync` then retrieves only what is missing, and tells which references changed.
+- Everything received is checked before any reference changes. A truncated history is never hidden: see `IsShallow`.
+- The repository is held in memory. `MaxPackLength` limits what a server can send, 2 GB by default.
 
 ## Unsupported features
 

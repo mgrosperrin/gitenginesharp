@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
+
 namespace GitEngineSharp.Packs;
 
-/// <summary>Reads objects anywhere in a stored pack. An instance is used by one thread at a time.</summary>
+/// <summary>Reads objects anywhere in a stored pack. Several threads can use it.</summary>
 /// <param name="storage">The pack.</param>
 /// <param name="algorithm">The hash algorithm of the repository.</param>
 /// <param name="find">
@@ -8,46 +10,79 @@ namespace GitEngineSharp.Packs;
 /// some choices can form a cycle, which gives an error.
 /// </param>
 /// <param name="limits">What an object may cost.</param>
-internal sealed class PackReader(IPackStorage storage, GitHashAlgorithm algorithm, Func<ObjectId, long?> find, PackLimits limits) : IDisposable
+/// <param name="cache">Keeps the bases that were rebuilt, or null.</param>
+internal sealed class PackReader(
+    IPackStorage storage, GitHashAlgorithm algorithm, Func<ObjectId, long?> find, PackLimits limits, PackCache? cache = null) : IDisposable
 {
-    private readonly Inflater _inflater = new();
+    // One per thread that reads at the same time.
+    private readonly ConcurrentBag<Inflater> _inflaters = [];
 
     /// <summary>Rebuilds an object, following its deltas without recursion.</summary>
     /// <exception cref="GitInvalidDataException">The pack is corrupted, or the object exceeds a limit.</exception>
     public PackObject Read(long offset, CancellationToken cancellationToken)
     {
-        var deltas = new Stack<(long DataOffset, long Length)>();
-        while (true)
+        if (!_inflaters.TryTake(out var inflater))
         {
-            var (header, dataOffset) = ReadHeader(storage, offset, algorithm);
-            if (!header.IsDelta)
-            {
-                var content = _inflater.Read(storage, dataOffset, header.Length, limits.MaxContentLength, cancellationToken);
-                while (deltas.TryPop(out var delta))
-                {
-                    content = Delta.Apply(
-                        content,
-                        _inflater.Read(storage, delta.DataOffset, delta.Length, limits.MaxContentLength, cancellationToken),
-                        limits.MaxContentLength);
-                }
+            inflater = new Inflater();
+        }
 
-                return new PackObject((GitObjectType)header.Kind, content);
-            }
-
-            // This also stops cycles, which deltas by ID can form.
-            if (deltas.Count == PackLimits.MaxDepth)
-            {
-                throw new GitInvalidDataException("The pack contains a chain of deltas that is too long.");
-            }
-
-            deltas.Push((dataOffset, header.Length));
-            offset = header.Kind == PackEntryKind.OffsetDelta
-                ? GetBaseOffset(offset, header.BaseDistance)
-                : find(header.BaseId) ?? throw new GitInvalidDataException($"The base {header.BaseId} of a delta is not in the pack.");
+        try
+        {
+            return Read(offset, inflater, cancellationToken);
+        }
+        finally
+        {
+            _inflaters.Add(inflater);
         }
     }
 
-    public void Dispose() => _inflater.Dispose();
+    public void Dispose()
+    {
+        while (_inflaters.TryTake(out var inflater))
+        {
+            inflater.Dispose();
+        }
+    }
+
+    private PackObject Read(long offset, Inflater inflater, CancellationToken cancellationToken)
+    {
+        var deltas = new Stack<(long Offset, long DataOffset, long Length)>();
+        while (true)
+        {
+            if (cache?.Find(storage, offset) is not { } value)
+            {
+                var (header, dataOffset) = ReadHeader(storage, offset, algorithm);
+                if (header.IsDelta)
+                {
+                    // This also stops cycles, which deltas by ID can form.
+                    if (deltas.Count == PackLimits.MaxDepth)
+                    {
+                        throw new GitInvalidDataException("The pack contains a chain of deltas that is too long.");
+                    }
+
+                    deltas.Push((offset, dataOffset, header.Length));
+                    offset = header.Kind == PackEntryKind.OffsetDelta
+                        ? GetBaseOffset(offset, header.BaseDistance)
+                        : find(header.BaseId) ?? throw new GitInvalidDataException($"The base {header.BaseId} of a delta is not in the pack.");
+                    continue;
+                }
+
+                var content = inflater.Read(storage, dataOffset, header.Length, limits.MaxContentLength, cancellationToken);
+                value = new PackObject((GitObjectType)header.Kind, content);
+            }
+
+            while (deltas.TryPop(out var delta))
+            {
+                // Only the bases are kept: other objects may never be needed again.
+                cache?.Add(storage, offset, value);
+                var data = inflater.Read(storage, delta.DataOffset, delta.Length, limits.MaxContentLength, cancellationToken);
+                value = new PackObject(value.Type, Delta.Apply(value.Content.Span, data, limits.MaxContentLength));
+                offset = delta.Offset;
+            }
+
+            return value;
+        }
+    }
 
     internal static (PackEntryHeader Header, long DataOffset) ReadHeader(IPackStorage storage, long offset, GitHashAlgorithm algorithm)
     {

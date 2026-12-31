@@ -36,6 +36,7 @@ internal sealed class PackIndexer : IDisposable
     private long _totalLength;
     private long _heldLength;
     private int _resolvedCount;
+    private int _rank;
 
     private PackIndexer(PipeReader reader, IPackStorage storage, GitHashAlgorithm algorithm, PackLimits limits)
     {
@@ -80,7 +81,7 @@ internal sealed class PackIndexer : IDisposable
             checksum = await indexer.AddExternalBasesAsync(findExternal, checksum.ByteLength, cancellationToken).ConfigureAwait(false);
         }
 
-        return ([.. indexer._entries.Select(e => new PackEntry(e.Id, e.Offset, e.Crc))], checksum);
+        return ([.. indexer._entries.Select(e => new PackEntry(e.Id, e.Offset, e.Crc, e.Type, e.Rank))], checksum);
     }
 
     public void Dispose()
@@ -92,7 +93,7 @@ internal sealed class PackIndexer : IDisposable
     /// <summary>First pass.</summary>
     private async ValueTask<ObjectId> StoreAsync(CancellationToken cancellationToken)
     {
-        using var input = new PackInput(_reader, _storage, _algorithm);
+        using var input = new PackInput(_reader, _storage, _algorithm, _limits.MaxPackLength);
         var header = new byte[HeaderLength];
         await input.ReadAsync(header, cancellationToken).ConfigureAwait(false);
         var version = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(4));
@@ -148,6 +149,7 @@ internal sealed class PackIndexer : IDisposable
         if (!header.IsDelta)
         {
             entry.Id = _hasher.Finish();
+            entry.Type = (GitObjectType)header.Kind;
             _hasher.Reset();
         }
 
@@ -234,6 +236,8 @@ internal sealed class PackIndexer : IDisposable
             var entry = _entries[index];
             entry.Id = ObjectHeader.ComputeId(type, content, _algorithm);
             entry.Base = source.Index;
+            entry.Type = type;
+            entry.Rank = ++_rank;
             _entries[index] = entry;
             _resolvedCount++;
             if (TakeDeltas(index) is not { } deltas)
@@ -398,6 +402,7 @@ internal sealed class PackIndexer : IDisposable
             Id = id,
             Offset = _storage.Length,
             Kind = (PackEntryKind)value.Type,
+            Type = value.Type,
             Length = value.Content.Length,
             Base = None,
             FirstChild = None,
@@ -454,12 +459,16 @@ internal sealed class PackIndexer : IDisposable
         public long Length;
         public uint Crc;
         public PackEntryKind Kind;
+        public GitObjectType Type;
         public byte HeaderLength;
         // The base, known from the start for a delta by position, and once applied for a delta by ID.
         public int Base;
         public int FirstChild;
         public int NextSibling;
         public int Weight;
+
+        // Zero for a complete object, which depends on no other.
+        public int Rank;
     }
 
     /// <summary>An object with the deltas that remain to be applied to it.</summary>

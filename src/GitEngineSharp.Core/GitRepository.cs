@@ -1,0 +1,102 @@
+using GitEngineSharp.Repositories;
+
+namespace GitEngineSharp;
+
+/// <summary>
+/// The objects and the references of a repository. For now, a repository only exists in memory: it comes from a server.
+/// Several threads can read it, even during a fetch: references only change at the end, when all that they need is there.
+/// </summary>
+/// <remarks>
+/// Reading is synchronous, since everything is local. The content of an object is always checked against its ID: when it is received,
+/// then when it is read.
+/// </remarks>
+public sealed class GitRepository : IDisposable
+{
+    internal GitRepository(GitHashAlgorithm algorithm) => Objects = new MemoryObjectStore(algorithm);
+
+    /// <summary>The hash algorithm of all the IDs of the repository.</summary>
+    public GitHashAlgorithm HashAlgorithm => Objects.Algorithm;
+
+    /// <summary>"HEAD": the current branch, or a commit.</summary>
+    public GitReference Head => FindReference("HEAD") ?? throw new GitException("The repository has no HEAD.");
+
+    /// <summary>
+    /// Whether the history is truncated: some commits have parents that are not in the repository. What depends on the whole history,
+    /// such as a number of commits, is then not reliable.
+    /// </summary>
+    public bool IsShallow => Objects.Shallow.Count > 0;
+
+    /// <summary>The commits after which the history is truncated, in no particular order.</summary>
+    public IReadOnlyCollection<ObjectId> ShallowCommitIds => Objects.Shallow;
+
+    internal MemoryObjectStore Objects { get; }
+
+    internal MemoryReferenceStore References { get; } = new();
+
+    /// <summary>Allows one change at a time.</summary>
+    internal SemaphoreSlim ChangeLock { get; } = new(1);
+
+    /// <summary>Finds a reference.</summary>
+    /// <param name="name">The full name, such as "refs/heads/main" or "HEAD".</param>
+    /// <returns>The reference, or null if it does not exist.</returns>
+    public GitReference? FindReference(GitPath name) => References.Find(name);
+
+    /// <summary>Lists references, sorted by name. "HEAD" is one of them.</summary>
+    /// <param name="prefix">The start of the names, such as "refs/tags/", or nothing to list all of them.</param>
+    /// <returns>The references.</returns>
+    public IReadOnlyList<GitReference> GetReferences(GitPath prefix = default) => References.List(prefix);
+
+    /// <summary>Whether an object is in the repository.</summary>
+    /// <param name="id">The ID of the object.</param>
+    /// <returns>True if it is there.</returns>
+    public bool Contains(ObjectId id) => Objects.FindType(id) is not null;
+
+    /// <summary>Reads a commit.</summary>
+    /// <param name="id">The ID of the commit, not of a tag.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The commit.</returns>
+    /// <exception cref="GitObjectNotFoundException">The object is not in the repository.</exception>
+    /// <exception cref="GitException">The object is not a commit, or is corrupted.</exception>
+    public GitCommit ReadCommit(ObjectId id, CancellationToken cancellationToken = default) =>
+        Check(GitCommit.Parse(Read(id, GitObjectType.Commit, cancellationToken), HashAlgorithm), id);
+
+    /// <summary>Reads a directory.</summary>
+    /// <param name="id">The ID of the tree, not of a commit.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The tree. Its names come from the repository and can be hostile, such as "..".</returns>
+    /// <exception cref="GitObjectNotFoundException">The object is not in the repository.</exception>
+    /// <exception cref="GitException">The object is not a tree, or is corrupted.</exception>
+    public GitTree ReadTree(ObjectId id, CancellationToken cancellationToken = default) =>
+        Check(GitTree.Parse(Read(id, GitObjectType.Tree, cancellationToken), HashAlgorithm), id);
+
+    /// <summary>Reads the content of a file, whole.</summary>
+    /// <param name="id">The ID of the blob.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The blob. Its content is as Git stores it: a file managed by Git LFS gives its pointer.</returns>
+    /// <exception cref="GitObjectNotFoundException">The object is not in the repository.</exception>
+    /// <exception cref="GitException">The object is not a blob, is corrupted or exceeds 1 GB.</exception>
+    public GitBlob ReadBlob(ObjectId id, CancellationToken cancellationToken = default) =>
+        Check(GitBlob.Create(Read(id, GitObjectType.Blob, cancellationToken), HashAlgorithm), id);
+
+    /// <summary>Releases the memory. The repository must no longer be used.</summary>
+    public void Dispose()
+    {
+        Objects.Dispose();
+        ChangeLock.Dispose();
+    }
+
+    private ReadOnlyMemory<byte> Read(ObjectId id, GitObjectType type, CancellationToken cancellationToken)
+    {
+        var value = Objects.FindType(id) switch
+        {
+            null => throw new GitObjectNotFoundException(id),
+            var found when found != type => throw new GitException($"The object {id} is of type {found}, not {type}."),
+            _ => Objects.Read(id, cancellationToken) ?? throw new GitObjectNotFoundException(id),
+        };
+        return value.Content;
+    }
+
+    private static T Check<T>(T value, ObjectId id)
+        where T : GitObject =>
+        value.Id == id ? value : throw new GitInvalidDataException($"The content of the object {id} is corrupted.");
+}

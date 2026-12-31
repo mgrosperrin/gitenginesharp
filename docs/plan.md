@@ -48,7 +48,7 @@ Nothing should suggest that an operation succeeded if part of it was skipped. Th
 
 ```csharp
 if (remote.IsFetchSupported)          // false if the origin uses SSH
-    await remote.FetchAsync(ct);
+    await remote.FetchAsync(repository, cancellationToken: ct);
 ```
 
 - The property takes the repository configuration and the chosen options into account.
@@ -58,7 +58,7 @@ if (remote.IsFetchSupported)          // false if the origin uses SSH
 **3. An option for optional features.** It is chosen when the entry point is created: opening, creating or cloning a repository, or creating an in-memory remote client.
 
 ```csharp
-await using var repository = await GitRepository.OpenAsync(path, new GitRepositoryOptions
+using var repository = await GitRepository.OpenAsync(path, new GitRepositoryOptions
 {
     Lfs = GitUnsupportedFeatureBehavior.Ignore,    // Error by default
     Hooks = GitUnsupportedFeatureBehavior.Ignore,
@@ -186,6 +186,14 @@ The [README](../README.md#what-works-today) shows it in full.
 - A server rejection is a **result** (`Rejected`, with the reason). A network failure or an invalid response is an **exception**.
 - If the connection drops after sending, the state is unknown. The library reports it with `GitPushOutcomeUnknownException` and does not resend on its own.
 - Secrets that a server sends back are removed from messages and exceptions.
+
+### API for the in-memory fetch
+
+- `GitRemote.CloneAsync` returns a `GitRepository` in memory, with the same references as `git clone`. `FetchAsync` updates one.
+- Reading an object is synchronous: the data are local. Only operations that use the network are asynchronous.
+- As in Git, references change only once it is certain that nothing is missing. Objects that nothing needs stay unknown to the repository.
+- A repository does not become truncated without a request: if the history of the server is itself truncated, the fetch fails unless a depth is given.
+- A tag that exists with another value is reported as rejected, not replaced.
 
 ## 5. Security
 

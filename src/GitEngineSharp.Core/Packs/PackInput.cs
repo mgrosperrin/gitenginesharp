@@ -6,7 +6,7 @@ using GitEngineSharp.Hashing;
 namespace GitEngineSharp.Packs;
 
 /// <summary>Reads the bytes of a pack once, while storing them and computing their checksums.</summary>
-internal sealed class PackInput(PipeReader reader, IPackStorage storage, GitHashAlgorithm algorithm) : IDisposable
+internal sealed class PackInput(PipeReader reader, IPackStorage storage, GitHashAlgorithm algorithm, long maxLength) : IDisposable
 {
     private readonly IncrementalHash _checksum = FastHash.Create(algorithm);
     private readonly byte[] _header = new byte[PackEntryHeader.MaxLength];
@@ -32,6 +32,11 @@ internal sealed class PackInput(PipeReader reader, IPackStorage storage, GitHash
         while (_position == _segment.Length)
         {
             Release();
+            if (storage.Length >= maxLength)
+            {
+                throw new GitInvalidDataException($"The pack exceeds the limit of {maxLength} bytes.");
+            }
+
             var result = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
             _buffer = result.Buffer;
             _segment = result.Buffer.First;
