@@ -6,6 +6,8 @@ namespace GitEngineSharp.Files;
 /// </summary>
 internal sealed class LockFile : IDisposable
 {
+    private const int MaxAttempts = 10;
+
     private readonly string _path;
     private readonly string _lockPath;
     private bool _isOpen = true;
@@ -30,7 +32,7 @@ internal sealed class LockFile : IDisposable
         {
             Content = new FileStream(_lockPath, options);
         }
-        catch (IOException e) when (File.Exists(_lockPath))
+        catch (IOException e) when (IsAlreadyThere(e))
         {
             throw new GitLockedException(
                 $"'{_path}' is locked: '{_lockPath}' already exists. If no program is using the repository, delete this file.", e);
@@ -49,7 +51,20 @@ internal sealed class LockFile : IDisposable
     public void Commit()
     {
         Content.Dispose();
-        File.Move(_lockPath, _path, overwrite: true);
+        for (var i = 1; ; i++)
+        {
+            try
+            {
+                File.Move(_lockPath, _path, overwrite: true);
+                break;
+            }
+            catch (Exception e) when (OperatingSystem.IsWindows() && i < MaxAttempts && e is IOException or UnauthorizedAccessException)
+            {
+                // Windows refuses to replace a file while another program reads it, which does not last.
+                Thread.Sleep(i * 10);
+            }
+        }
+
         _isOpen = false;
     }
 
@@ -61,5 +76,13 @@ internal sealed class LockFile : IDisposable
             Content.Dispose();
             File.Delete(_lockPath);
         }
+    }
+
+    /// <summary>Whether a file could not be created because it exists. It may no longer exist: checking it now would prove nothing.</summary>
+    private static bool IsAlreadyThere(IOException error)
+    {
+        const int UnixCode = 17;
+        const int WindowsCode = unchecked((int)0x80070050);
+        return error.HResult == (OperatingSystem.IsWindows() ? WindowsCode : UnixCode);
     }
 }

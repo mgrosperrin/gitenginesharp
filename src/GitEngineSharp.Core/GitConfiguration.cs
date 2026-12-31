@@ -12,6 +12,7 @@ namespace GitEngineSharp;
 public sealed class GitConfiguration
 {
     private readonly ConfigurationSources _sources;
+    private readonly Lock _reloadLock = new();
     private volatile Snapshot _snapshot;
 
     internal GitConfiguration(ConfigurationSources sources)
@@ -40,7 +41,14 @@ public sealed class GitConfiguration
     /// <exception cref="IOException">A file cannot be read.</exception>
     /// <exception cref="UnauthorizedAccessException">A file cannot be read.</exception>
     [MemberNotNull(nameof(_snapshot))]
-    public void Reload() => _snapshot = new Snapshot(ConfigurationLoader.Load(_sources));
+    public void Reload()
+    {
+        // Otherwise, an older state could replace a more recent one.
+        lock (_reloadLock)
+        {
+            _snapshot = new Snapshot(ConfigurationLoader.Load(_sources));
+        }
+    }
 
     /// <summary>Gives the value that takes precedence for a key.</summary>
     /// <param name="key">The key, such as "user.name" or "branch.main.remote".</param>
@@ -106,7 +114,7 @@ public sealed class GitConfiguration
             {
                 0 => ConfigurationEditor.Add(content, file, parsed, value),
                 1 => ConfigurationEditor.Replace(content, existing[0], parsed, value),
-                _ => throw new InvalidOperationException($"'{key}' has several values. Remove them first, or add another one."),
+                _ => throw new InvalidOperationException($"'{ConfigurationKey.RemoveCredentials(key)}' has several values. Remove them first, or add another one."),
             };
         });
     }

@@ -15,7 +15,7 @@ internal static class ConfigurationEditor
             return [.. content, .. GetMissingLineFeed(content), .. Encoding.UTF8.GetBytes(FormatHeader(key)), .. line];
         }
 
-        var last = file.Entries.FindLast(e => e.Section == index);
+        var last = file.Entries.FindLast(e => e.Section == file.Sections[index]);
         var position = last?.End ?? SkipEndOfLine(content, file.Sections[index].HeaderEnd);
         return [.. content[..position], .. GetMissingLineFeed(content[..position]), .. line, .. content[position..]];
     }
@@ -32,6 +32,7 @@ internal static class ConfigurationEditor
     {
         var result = new List<byte>(content.Length);
         var position = 0;
+        var keptUntil = 0;
         for (var i = 0; i < file.Items.Count; i++)
         {
             if (file.Items[i] is not ConfigurationFile.Entry entry || entry.Key != key)
@@ -41,11 +42,20 @@ internal static class ConfigurationEditor
 
             var start = GetLineStart(content, entry.Start);
             var end = entry.End;
-            if (FindSectionStart(file, i) is { } sectionStart && FindSectionEnd(file, i) is { } next)
+            if (i >= keptUntil && FindSectionStart(file, i) is { } sectionStart)
             {
-                start = sectionStart;
-                end = next < file.Items.Count ? ((ConfigurationFile.Section)file.Items[next]!).Start : content.Length;
-                i = next - 1;
+                var next = FindSectionEnd(file, i, out var isEmpty);
+                if (isEmpty)
+                {
+                    start = sectionStart;
+                    end = next < file.Items.Count ? ((ConfigurationFile.Section)file.Items[next]!).Start : content.Length;
+                    i = next - 1;
+                }
+                else
+                {
+                    // What was found also concerns the values that come before it.
+                    keptUntil = next;
+                }
             }
 
             result.AddRange(content[position..start]);
@@ -65,7 +75,7 @@ internal static class ConfigurationEditor
     /// </summary>
     private static int? FindSectionStart(ConfigurationFile file, int index)
     {
-        var name = file.Sections[((ConfigurationFile.Entry)file.Items[index]!).Section].Name;
+        var name = ((ConfigurationFile.Entry)file.Items[index]!).Section?.Name;
         int? start = null;
         for (var i = index - 1; i >= 0; i--)
         {
@@ -84,24 +94,24 @@ internal static class ConfigurationEditor
         return start;
     }
 
-    /// <summary>Gives the index of the next section, or null if another value or a comment comes before it.</summary>
-    private static int? FindSectionEnd(ConfigurationFile file, int index)
+    /// <summary>Gives the index of the next section, or that of another value or a comment that comes before it.</summary>
+    private static int FindSectionEnd(ConfigurationFile file, int index, out bool isEmpty)
     {
         var entry = (ConfigurationFile.Entry)file.Items[index]!;
         for (var i = index + 1; i < file.Items.Count; i++)
         {
             switch (file.Items[i])
             {
-                case ConfigurationFile.Section section when section.Name == file.Sections[entry.Section].Name:
-                case ConfigurationFile.Entry other when other.Key == entry.Key:
+                case ConfigurationFile.Section section when section.Name == entry.Section?.Name:
+                case ConfigurationFile.Entry other when other.Name == entry.Name && other.Section?.Name == entry.Section?.Name:
                     break;
-                case ConfigurationFile.Section:
-                    return i;
                 default:
-                    return null;
+                    isEmpty = file.Items[i] is ConfigurationFile.Section;
+                    return i;
             }
         }
 
+        isEmpty = true;
         return file.Items.Count;
     }
 

@@ -185,6 +185,18 @@ public sealed class GitConfigurationTests : IDisposable
         Assert.DoesNotContain("s3cr3t", error.ToString(), StringComparison.Ordinal);
         Assert.Contains("line 3", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("s3cr3t", new GitConfigurationEntry("a.b", "s3cr3t", GitConfigurationLevel.Local, "f").ToString(), StringComparison.Ordinal);
+
+        // A key can also contain a password.
+        const string Key = "url.https://ada:s3cr3t@example.com/.insteadOf";
+        Write("home/.gitconfig", "[url \"https://ada:s3cr3t@example.com/\"]\n insteadOf\n");
+        var configuration = Load();
+        Exception[] errors =
+        [
+            Assert.Throws<GitInvalidDataException>(() => configuration.GetString(Key)),
+            Assert.Throws<GitInvalidDataException>(() => RemoteUrls.GetFetchUrls(configuration, "o")),
+            Assert.Throws<ArgumentException>(() => configuration.GetString(Key + "_")),
+        ];
+        Assert.All(errors, e => Assert.DoesNotContain("s3cr3t", e.ToString(), StringComparison.Ordinal));
     }
 
     [Theory]
@@ -397,6 +409,7 @@ public sealed class GitConfigurationTests : IDisposable
             },
             TestContext.Current.CancellationToken)));
 
+        Assert.InRange(count, 1, 80);
         Assert.Equal(count, Load().Entries.Count(e => e.Key.EndsWith(".b", StringComparison.Ordinal)));
     }
 

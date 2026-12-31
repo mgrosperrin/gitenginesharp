@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using GitEngineSharp.Configuration;
 using GitEngineSharp.Tests;
@@ -30,7 +31,7 @@ public sealed class ConfigurationFileTests : IDisposable
         var validCount = 0;
         for (var i = 0; i < 500; i++)
         {
-            var text = "[s]\n" + string.Concat(Enumerable.Range(0, random.Next(1, 12)).Select(_ => parts[random.Next(parts.Length)]));
+            var text = (i % 10 == 0 ? "" : "[s]\n") + string.Concat(Enumerable.Range(0, random.Next(1, 12)).Select(_ => parts[random.Next(parts.Length)]));
             var content = Encoding.UTF8.GetBytes(text);
             Write(content);
             var (exitCode, expected) = _git.TryRun("config", "--file", FilePath, "--list", "-z");
@@ -110,6 +111,32 @@ public sealed class ConfigurationFileTests : IDisposable
                 Assert.Equal(value, configuration.GetAll(key)[^1].Value);
             }
         }
+    }
+
+    [Theory]
+    [InlineData("[a]\nk = v \\\n\nx = 1\n")]
+    [InlineData("[a]\nk = v \\\n  \\\n")]
+    [InlineData("x = 1\n[a]\nx = 2\n")]
+    public void Particular_files_are_read_like_Git(string text)
+    {
+        var content = Encoding.UTF8.GetBytes(text);
+        Write(content);
+        Assert.Equal(_git.TryRun("config", "--file", FilePath, "--list", "-z").Output, Format(ConfigurationFile.Parse(content, "file")));
+    }
+
+    [Fact]
+    public void Hostile_file_takes_a_bounded_time_and_memory()
+    {
+        var name = new string('s', 20_000);
+        Write(Encoding.UTF8.GetBytes($"[a \"{name}\"]\n{string.Concat(Enumerable.Repeat("b\n", 20_000))}"));
+        Assert.Throws<GitInvalidDataException>(() => new GitConfiguration(new ConfigurationSources { GlobalFiles = [FilePath] }));
+
+        Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("[a]\nk=1\n", 100_000)) + "o=2\n"));
+        var configuration = new GitConfiguration(new ConfigurationSources { GlobalFiles = [FilePath] });
+        var time = Stopwatch.StartNew();
+        Assert.True(configuration.Remove("a.k", GitConfigurationLevel.Global));
+        Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(3));
+        Assert.Single(configuration.Entries);
     }
 
     public void Dispose() => _git.Dispose();

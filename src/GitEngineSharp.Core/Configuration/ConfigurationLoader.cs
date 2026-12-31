@@ -162,7 +162,15 @@ internal sealed class ConfigurationLoader
         _totalLength += content.Length;
         foreach (var entry in ConfigurationFile.Parse(content, path).Entries)
         {
-            Add(new GitConfigurationEntry(entry.Key, GetText(entry.Value), level, path), depth);
+            // A long name of section can be repeated in many keys.
+            var key = entry.Key;
+            _totalLength += key.Length;
+            if (_totalLength > MaxTotalLength)
+            {
+                throw new GitInvalidDataException($"The configuration file '{UntrustedText.Neutralize(path)}' is too large.");
+            }
+
+            Add(new GitConfigurationEntry(key, GetText(entry.Value), level, path), depth);
         }
     }
 

@@ -79,7 +79,7 @@ internal static class ConfigurationValue
         var end = path.IndexOf('/', StringComparison.Ordinal);
         var user = end < 0 ? path[1..] : path[1..end];
         var directory = user.Length == 0 ? home : FindHome(user);
-        return directory is null ? null : directory.TrimEnd('/') + (end < 0 ? "" : path[end..]);
+        return directory is null || end < 0 ? directory : directory.TrimEnd('/') + path[end..];
     }
 
     private static string? FindHome(string user)

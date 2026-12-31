@@ -37,12 +37,18 @@ internal sealed class ConfigurationFile
     /// <param name="HeaderEnd">The position after "]".</param>
     public sealed record Section(string Name, int Start, int HeaderEnd);
 
-    /// <param name="Key">The key, in the form in which keys are compared.</param>
+    /// <param name="Section">The section, or null for a value that comes before the first one.</param>
+    /// <param name="Name">The name in the section, in lowercase.</param>
     /// <param name="Value">The value, or null if there is no "=".</param>
-    /// <param name="Section">The index of the section.</param>
     /// <param name="Start">The position of the name.</param>
     /// <param name="End">The position after the end of the line.</param>
-    public sealed record Entry(string Key, byte[]? Value, int Section, int Start, int End);
+    public sealed record Entry(Section? Section, string Name, byte[]? Value, int Start, int End)
+    {
+        /// <summary>
+        /// The key, in the form in which keys are compared. It is not stored: the name of a section can be long, and have many values.
+        /// </summary>
+        public string Key => Section is null ? Name : $"{Section.Name}.{Name}";
+    }
 
     private ref struct Reader(ReadOnlySpan<byte> content)
     {
@@ -90,7 +96,7 @@ internal sealed class ConfigurationFile
                     file.Sections.Add(new Section(name, start, _position));
                     file.Items.Add(file.Sections[^1]);
                 }
-                else if (file.Sections.Count == 0 || !char.IsAsciiLetter((char)c) || !TryReadEntry(file, start))
+                else if (!char.IsAsciiLetter((char)c) || !TryReadEntry(file, start))
                 {
                     return false;
                 }
@@ -199,7 +205,7 @@ internal sealed class ConfigurationFile
             }
 
             var name = Encoding.ASCII.GetString(_content[start..nameEnd]).ToLowerInvariant();
-            file.Entries.Add(new Entry($"{file.Sections[^1].Name}.{name}", value, file.Sections.Count - 1, start, _position));
+            file.Entries.Add(new Entry(file.Sections.Count == 0 ? null : file.Sections[^1], name, value, start, _position));
             file.Items.Add(file.Entries[^1]);
             return true;
         }
@@ -248,6 +254,8 @@ internal sealed class ConfigurationFile
                     c = Next();
                     if (c is '\n' or EndOfFile)
                     {
+                        // The spaces before the backslash are kept, even if nothing follows.
+                        length = bytes.Count;
                         continue;
                     }
 
