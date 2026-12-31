@@ -9,10 +9,10 @@ namespace GitEngineSharp.Objects;
 /// </summary>
 internal static class TreeNameRules
 {
-    // NTFS gives a file a short name: its first six letters or, after several conflicts, two letters and a hash.
-    private const string GitModulesShortName = "gitmod";
-    private const string GitModulesHashedShortName = "gi7eba";
     private const int ShortNameLength = 8;
+
+    private static readonly SpecialFile GitModules = new(".gitmodules", "gitmod", "gi7eba");
+    private static readonly SpecialFile GitAttributes = new(".gitattributes", "gitatt", "gi7d29");
 
     // Default value of "fsck.largePathname".
     private const int MaxNameLength = 4096;
@@ -33,8 +33,11 @@ internal static class TreeNameRules
             return false;
         }
 
-        var isLink = mode == GitFileMode.SymbolicLink;
-        if (isLink && IsHfsEquivalent(name, ".gitmodules"))
+        // Git reads these files itself: anything but a file is refused, except a link for ".gitattributes".
+        var refusesGitModules = mode is not (GitFileMode.File or GitFileMode.Executable);
+        var refusesGitAttributes = mode is GitFileMode.Directory or GitFileMode.Submodule;
+        if ((refusesGitModules && IsHfsEquivalent(name, GitModules.Name))
+            || (refusesGitAttributes && IsHfsEquivalent(name, GitAttributes.Name)))
         {
             return false;
         }
@@ -42,7 +45,9 @@ internal static class TreeNameRules
         // Windows also separates directories with "\".
         while (true)
         {
-            if (IsNtfsDotGit(name) || (isLink && IsNtfsDotGitModules(name)))
+            if (IsNtfsDotGit(name)
+                || (refusesGitModules && IsNtfsEquivalent(name, GitModules))
+                || (refusesGitAttributes && IsNtfsEquivalent(name, GitAttributes)))
             {
                 return false;
             }
@@ -97,10 +102,9 @@ internal static class TreeNameRules
         (StartsWith(name, ".git") && IsNtfsEnd(name[4..]))
         || (StartsWith(name, "git~1") && IsNtfsEnd(name[5..]));
 
-    private static bool IsNtfsDotGitModules(ReadOnlySpan<byte> name)
+    private static bool IsNtfsEquivalent(ReadOnlySpan<byte> name, SpecialFile file)
     {
-        const string LongName = ".gitmodules";
-        if (StartsWith(name, LongName) && IsNtfsEnd(name[LongName.Length..]))
+        if (StartsWith(name, file.Name) && IsNtfsEnd(name[file.Name.Length..]))
         {
             return true;
         }
@@ -118,9 +122,9 @@ internal static class TreeNameRules
         }
 
         var number = name[(tilde + 1)..];
-        return (tilde == GitModulesShortName.Length && StartsWith(name, GitModulesShortName) && number[0] is >= (byte)'1' and <= (byte)'4')
-            || (tilde <= GitModulesHashedShortName.Length
-                && StartsWith(name, GitModulesHashedShortName[..tilde])
+        return (tilde == file.ShortName.Length && StartsWith(name, file.ShortName) && number[0] is >= (byte)'1' and <= (byte)'4')
+            || (tilde <= file.HashedShortName.Length
+                && StartsWith(name, file.HashedShortName[..tilde])
                 && number[0] != '0'
                 && !number.ContainsAnyExceptInRange((byte)'0', (byte)'9'));
     }
@@ -134,4 +138,10 @@ internal static class TreeNameRules
         rest = rest.TrimStart(" ."u8);
         return rest.IsEmpty || rest[0] is (byte)':' or (byte)'\\';
     }
+
+    /// <summary>A file that Git reads itself.</summary>
+    /// <param name="Name">Its name.</param>
+    /// <param name="ShortName">The start of the short name that NTFS gives it: its first six letters.</param>
+    /// <param name="HashedShortName">The same after several conflicts: two letters and a hash.</param>
+    private sealed record SpecialFile(string Name, string ShortName, string HashedShortName);
 }

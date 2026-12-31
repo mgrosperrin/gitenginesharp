@@ -15,13 +15,17 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 |---|---|
 | Object IDs, SHA-1 with collision detection, SHA-256 | Available |
 | Blobs, trees and commits, read and written in memory with the same IDs as Git | Available |
+| Complete trees built in memory, from contents or streams, with dangerous paths refused | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
 
 ```csharp
 using GitEngineSharp;
 
-var blob = GitBlob.Create("Hello\n"u8.ToArray());
-var tree = GitTree.Create([new("hello.txt", GitFileMode.File, blob.Id)]);
+var files = new GitTreeBuilder();
+files.AddFile("README.md", "# Hello\n"u8.ToArray());
+files.AddFile("src/build.sh", "echo hello\n"u8.ToArray(), GitFileMode.Executable);
+var tree = files.Build();
+
 var author = new GitIdentity("Ada", "ada@example.com", DateTimeOffset.Now);
 var commit = GitCommit.Create(tree.Id, [], author, author, "Say hello");
 
