@@ -18,7 +18,7 @@ internal static class RemoteUrl
 
     public static GitFeature? GetUnsupportedTransport(string url)
     {
-        // "helper::address" names the program to run.
+        // "helper::address" names the program to run. Git accepts "http::" and "https::", but they have no use of their own.
         var name = GetSchemeLength(url);
         if (url.AsSpan(name).StartsWith("::"))
         {
@@ -45,7 +45,7 @@ internal static class RemoteUrl
         return colon >= 0 && (slash < 0 || colon < slash) && !isDrive ? GitFeature.SshTransport : GitFeature.LocalTransport;
     }
 
-    /// <summary>Returns the URL in a form that can be shown: without user, password, query or control characters.</summary>
+    /// <summary>Returns the URL in a form that can be shown: without user, password or query.</summary>
     public static string RemoveCredentials(string url)
     {
         var name = GetSchemeLength(url);
@@ -55,22 +55,26 @@ internal static class RemoteUrl
             return $"{url[..name]}::...";
         }
 
-        // A password can contain "/", "?" or "@" if it was not encoded: everything up to the last "@" is hidden.
         var start = url.AsSpan(name).StartsWith("://") ? name + 3 : 0;
-        var rest = url[Math.Max(start, url.LastIndexOf('@') + 1)..];
-        var end = rest.AsSpan().IndexOfAny('?', '#');
-        var shown = string.Concat(url.AsSpan(0, start), end < 0 ? rest : rest.AsSpan(0, end));
-        return string.Create(shown.Length, shown, static (span, text) =>
+        var end = url.AsSpan().IndexOfAny('?', '#');
+        var credentials = url.LastIndexOf('@');
+        if (end >= 0 && end < credentials)
         {
-            for (var i = 0; i < span.Length; i++)
-            {
-                span[i] = char.IsControl(text[i]) ? '?' : text[i];
-            }
-        });
+            // Either a password that was not encoded or a query that contains "@": nothing can be shown safely.
+            return $"{url[..start]}...";
+        }
+
+        // A password can also contain "/" or "@" if it was not encoded: everything up to the last "@" is hidden.
+        return string.Concat(url.AsSpan(0, start), url.AsSpan()[Math.Max(start, credentials + 1)..(end < 0 ? url.Length : end)]);
     }
 
     private static int GetSchemeLength(string url)
     {
+        if (url.Length == 0 || !char.IsAsciiLetterOrDigit(url[0]))
+        {
+            return 0;
+        }
+
         var length = 0;
         while (length < url.Length && (char.IsAsciiLetterOrDigit(url[length]) || url[length] is '+' or '-' or '.'))
         {

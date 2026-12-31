@@ -16,6 +16,8 @@ public class RemoteUrlTests
     [InlineData("host:path", GitFeature.SshTransport)]
     [InlineData("[h]:p", GitFeature.SshTransport)]
     [InlineData("a_b::c", GitFeature.SshTransport)]
+    [InlineData("+a::x", GitFeature.SshTransport)]
+    [InlineData(".a::x", GitFeature.SshTransport)]
     [InlineData(":x", GitFeature.SshTransport)]
     [InlineData("git://h/p", GitFeature.GitProtocolTransport)]
     [InlineData("ext::sh -c x", GitFeature.RemoteHelper)]
@@ -56,16 +58,18 @@ public class RemoteUrlTests
     [InlineData("ssh://user:secret@h/p", "ssh://h/p")]
     [InlineData("ssh://secret@h:22/p", "ssh://h:22/p")]
     [InlineData("foo://user:sec/ret@h/p", "foo://h/p")]
-    [InlineData("foo://user:sec?ret@h/p", "foo://h/p")]
+    [InlineData("foo://user:sec?ret@h/p", "foo://...")]
     [InlineData("foo://user:sec@ret@h/p", "foo://h/p")]
     [InlineData("foo://h/p?token=secret", "foo://h/p")]
     [InlineData("foo://h/p#secret", "foo://h/p")]
     [InlineData("foo::https://user:secret@h/p", "foo::...")]
     [InlineData("ext::sh -c secret", "ext::...")]
     [InlineData("secret@h:p", "h:p")]
-    [InlineData("h:p\n\u001b[2J", "h:p??[2J")]
+    [InlineData("foo://h/p?token=ab@secret", "foo://...")]
+    [InlineData("foo://h/p#k=ab@secret", "foo://...")]
+    [InlineData("h:p?ab@secret", "...")]
     [InlineData("", "")]
-    public void Credentials_and_control_characters_are_never_shown(string url, string expected)
+    public void Credentials_are_never_shown(string url, string expected)
     {
         var support = new OperationSupport(new GitRepositoryOptions());
         RemoteUrl.CheckTransport(url, support);

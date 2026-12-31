@@ -78,6 +78,17 @@ public class OperationSupportTests
         support.ThrowIfUnsupported();
     }
 
+    [Fact]
+    public void Texts_from_a_repository_are_neutralized()
+    {
+        var error = new GitFeatureNotSupportedException(GitFeature.Hook, "\u00e9\u001b[2J\u202e\u2066\u200b\u2028\ud800\n", "a\u0007");
+
+        Assert.Equal("\u00e9?[2J????\ufffd?", error.DetectedBy);
+        Assert.Equal("a?", error.Advice);
+        Assert.Contains($"(detected by {error.DetectedBy})", error.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" a?", error.Message, StringComparison.Ordinal);
+    }
+
     private static GitRepositoryOptions Ignore(GitFeature feature)
     {
         var options = new GitRepositoryOptions();
