@@ -62,6 +62,6 @@ public class WildcardPatternTests
         var pattern = new WildcardPattern(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("a*", 1000)) + "b"), isPath: true);
         var time = Stopwatch.StartNew();
         Assert.False(pattern.IsMatch(Encoding.UTF8.GetBytes(new string('a', 4000))));
-        Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(3));
+        Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
     }
 }

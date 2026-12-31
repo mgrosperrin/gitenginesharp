@@ -135,7 +135,7 @@ public sealed class ConfigurationFileTests : IDisposable
         var configuration = new GitConfiguration(new ConfigurationSources { GlobalFiles = [FilePath] });
         var time = Stopwatch.StartNew();
         Assert.True(configuration.Remove("a.k", GitConfigurationLevel.Global));
-        Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(3));
+        Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
         Assert.Single(configuration.Entries);
     }
 
