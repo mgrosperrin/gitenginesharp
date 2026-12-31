@@ -5,7 +5,8 @@ namespace GitEngineSharp.Objects;
 /// <summary>Decodes the texts of commits and tags without ever losing a byte silently.</summary>
 internal static class GitText
 {
-    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    /// <summary>Refuses invalid Unicode, which would be written as something else.</summary>
+    public static UTF8Encoding StrictUtf8 { get; } = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>Finds a declared encoding. Those that are unknown or do not extend ASCII give UTF-8.</summary>
     public static Encoding GetEncoding(string name)
@@ -22,6 +23,12 @@ internal static class GitText
             return StrictUtf8;
         }
     }
+
+    /// <summary>Checks the message of a new object, and adds a final line feed as Git does.</summary>
+    public static string PrepareMessage(string message, string parameterName) =>
+        message.Contains('\0', StringComparison.Ordinal) ? throw new ArgumentException("The message contains NUL.", parameterName)
+        : message.Length > 0 && !message.EndsWith('\n') ? message + '\n'
+        : message;
 
     /// <summary>Decodes a text. If the bytes are invalid, each of them gives the Latin-1 character of the same value.</summary>
     public static string Decode(ReadOnlySpan<byte> text, Encoding? encoding)

@@ -69,16 +69,7 @@ public sealed class GitCommit : GitObject
             throw new ArgumentException("A parent ID is null, repeated or uses another hash algorithm.", nameof(parentIds));
         }
 
-        if (message.Contains('\0', StringComparison.Ordinal))
-        {
-            throw new ArgumentException("The message contains NUL.", nameof(message));
-        }
-
-        if (message.Length > 0 && !message.EndsWith('\n'))
-        {
-            message += '\n';
-        }
-
+        message = GitText.PrepareMessage(message, nameof(message));
         var fields = new CommitFields(treeId, parents, author, committer, message, []);
         return new GitCommit(CommitFormat.Write(fields), fields, treeId.Algorithm);
     }

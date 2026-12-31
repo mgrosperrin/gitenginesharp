@@ -32,7 +32,7 @@ public class GitRemoteTests
         Assert.Equal(algorithm, empty.HashAlgorithm);
         var (first, firstTree) = CreateVersion("1", empty);
         var result = await remote.PushAsync(first, firstTree, empty, Cancellation);
-        Assert.Equal((GitPushStatus.Updated, first.Id, null), (result.Status, result.CommitId, result.Reason));
+        Assert.Equal((GitPushStatus.Updated, first.Id, null), (result.Status, result.TargetId, result.Reason));
 
         var main = await remote.GetBranchAsync("main", Cancellation);
         Assert.Equal(first.Id, main.CommitId);
@@ -50,6 +50,96 @@ public class GitRemoteTests
         Assert.Equal(GitPushStatus.AlreadyUpToDate, (await remote.PushAsync(second, secondTree, main, Cancellation)).Status);
     }
 
+    [Theory]
+    [InlineData(GitHashAlgorithm.Sha1)]
+    [InlineData(GitHashAlgorithm.Sha256)]
+    public async Task Tags_are_created_read_and_deleted(GitHashAlgorithm algorithm)
+    {
+        using var repository = new TestRepository(algorithm);
+        await using var server = await TestServer.StartAsync(GitHttpBackend.Serve(repository));
+        using var client = TestServer.CreateClient();
+        using var remote = Connect(server, client);
+        var main = await remote.GetBranchAsync("main", Cancellation);
+        var (commit, tree) = CreateVersion("1", main);
+        await remote.PushAsync(commit, tree, main, Cancellation);
+
+        var annotated = GitTag.Create("v1.0", commit.Id, Identity, "Version 1");
+        var nested = GitTag.Create("nested", annotated.Id, Identity, "m", GitObjectType.Tag);
+        foreach (var result in new[]
+        {
+            await remote.PushTagAsync(annotated, Cancellation), await remote.PushTagAsync("light", commit.Id, Cancellation),
+            await remote.PushTagAsync(nested, Cancellation), await remote.PushTagAsync("file", tree.Root.Entries[0].Id, Cancellation),
+        })
+        {
+            Assert.Equal((GitPushStatus.Updated, null), (result.Status, result.Reason));
+        }
+
+        Assert.Equal("Version 1", repository.Git("tag", "-l", "--format=%(contents)", "v1.0"));
+        repository.Git("fsck", "--strict", "--full");
+
+        // The same tag again changes nothing, and another value is refused.
+        Assert.Equal(GitPushStatus.AlreadyUpToDate, (await remote.PushTagAsync(annotated, Cancellation)).Status);
+        var moved = await remote.PushTagAsync("v1.0", commit.Id, Cancellation);
+        Assert.Equal((GitPushStatus.ReferenceMoved, annotated.Id), (moved.Status, moved.TargetId));
+        Assert.Contains("already exists", moved.Reason, StringComparison.Ordinal);
+
+        using var clone = await remote.CloneAsync(cancellationToken: Cancellation);
+        var target = clone.FindReference("refs/tags/v1.0")!.TargetId!.Value;
+        Assert.Equal("Version 1\n", clone.ReadTag(target, Cancellation).Message);
+        foreach (var name in new[] { "v1.0", "light", "nested" })
+        {
+            Assert.Equal(commit.Id, clone.FindCommit(clone.FindReference($"refs/tags/{name}")!.TargetId!.Value, Cancellation)!.Id);
+        }
+
+        Assert.Null(clone.FindCommit(clone.FindReference("refs/tags/file")!.TargetId!.Value, Cancellation));
+
+        Assert.Equal(GitPushStatus.ReferenceMoved, (await remote.DeleteTagAsync("v1.0", commit.Id, Cancellation)).Status);
+        var deleted = await remote.DeleteTagAsync("v1.0", annotated.Id, Cancellation);
+        Assert.Equal((GitPushStatus.Updated, null, null), (deleted.Status, deleted.TargetId, deleted.Reason));
+        Assert.Equal(GitPushStatus.AlreadyUpToDate, (await remote.DeleteTagAsync("v1.0", annotated.Id, Cancellation)).Status);
+        Assert.Equal("file\nlight\nnested", repository.Git("tag"));
+    }
+
+    [Fact]
+    public async Task Names_that_Git_does_not_create_can_be_read_and_deleted()
+    {
+        using var repository = new TestRepository();
+        var id = ObjectId.Parse(repository.Git("commit-tree", "-m", "x", repository.GitWithInput(default, "mktree")));
+        repository.Git("update-ref", "refs/tags/-old", id.ToString());
+        repository.Git("update-ref", "refs/heads/-old", id.ToString());
+        await using var server = await TestServer.StartAsync(GitHttpBackend.Serve(repository));
+        using var client = TestServer.CreateClient();
+        using var remote = Connect(server, client);
+
+        var branch = await remote.GetBranchAsync("-old", Cancellation);
+        Assert.Equal(id, branch.CommitId);
+        var (commit, tree) = CreateVersion("1", branch);
+        Assert.Equal(GitPushStatus.Updated, (await remote.PushAsync(commit, tree, branch, Cancellation)).Status);
+        Assert.Equal(GitPushStatus.Updated, (await remote.DeleteTagAsync("-old", id, Cancellation)).Status);
+
+        var created = await remote.GetBranchAsync("-new", Cancellation);
+        (commit, tree) = CreateVersion("1", created);
+        await Assert.ThrowsAsync<ArgumentException>(() => remote.PushAsync(commit, tree, created, Cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() => remote.PushTagAsync("HEAD", id, Cancellation));
+        Assert.Equal("refs/heads/-old", repository.Git("for-each-ref", "--format=%(refname)"));
+    }
+
+    [Fact]
+    public async Task Tag_of_an_object_that_the_server_lacks_is_refused()
+    {
+        using var repository = new TestRepository();
+        await using var server = await TestServer.StartAsync(GitHttpBackend.Serve(repository));
+        using var client = TestServer.CreateClient();
+        using var remote = Connect(server, client);
+        var missing = ObjectId.Parse(new string('1', 40));
+
+        Assert.Equal(GitPushStatus.Rejected, (await remote.PushTagAsync("light", missing, Cancellation)).Status);
+        var tag = GitTag.Create("annotated", missing, Identity, "m");
+        Assert.Equal(GitPushStatus.Rejected, (await remote.PushTagAsync(tag, Cancellation)).Status);
+        await Assert.ThrowsAsync<GitException>(() => remote.PushTagAsync("other", ObjectId.Parse(new string('1', 64)), Cancellation));
+        Assert.Equal("", repository.Git("tag"));
+    }
+
     [Fact]
     public async Task Branch_that_moved_is_not_overwritten()
     {
@@ -64,8 +154,8 @@ public class GitRemoteTests
 
         var result = await remote.PushAsync(mine, mineTree, before, Cancellation);
 
-        Assert.Equal(GitPushStatus.BranchMoved, result.Status);
-        Assert.Equal(theirs.Id, result.CommitId);
+        Assert.Equal(GitPushStatus.ReferenceMoved, result.Status);
+        Assert.Equal(theirs.Id, result.TargetId);
         Assert.NotNull(result.Reason);
         Assert.Equal(theirs.Id.ToString(), repository.Git("rev-parse", "main"));
     }
@@ -98,9 +188,9 @@ public class GitRemoteTests
         beforePush = () => remote.PushAsync(mine, mineTree, other, Cancellation);
         var same = await remote.PushAsync(mine, mineTree, other, Cancellation);
 
-        Assert.Equal((GitPushStatus.BranchMoved, theirs.Id), (moved.Status, moved.CommitId));
+        Assert.Equal((GitPushStatus.ReferenceMoved, theirs.Id), (moved.Status, moved.TargetId));
         Assert.Contains("The server says: ", moved.Reason, StringComparison.Ordinal);
-        Assert.Equal((GitPushStatus.AlreadyUpToDate, mine.Id, null), (same.Status, same.CommitId, same.Reason));
+        Assert.Equal((GitPushStatus.AlreadyUpToDate, mine.Id, null), (same.Status, same.TargetId, same.Reason));
         Assert.Equal(theirs.Id.ToString(), repository.Git("rev-parse", "main"));
     }
 
@@ -124,7 +214,7 @@ public class GitRemoteTests
 
         var result = await remote.PushAsync(commit, tree, main, Cancellation);
 
-        Assert.Equal((GitPushStatus.Rejected, null, "pre-receive hook declined"), (result.Status, result.CommitId, result.Reason));
+        Assert.Equal((GitPushStatus.Rejected, null, "pre-receive hook declined"), (result.Status, result.TargetId, result.Reason));
         Assert.Equal(["Policy: no push on Friday"], result.ServerMessages);
         Assert.Empty(repository.Git("for-each-ref"));
     }
@@ -165,6 +255,12 @@ public class GitRemoteTests
 
         Assert.False(remote.IsGetBranchSupported);
         Assert.False(remote.IsPushSupported);
+        Assert.False(remote.IsPushTagSupported);
+        Assert.False(remote.IsDeleteTagSupported);
+        var tag = GitTag.Create("v1", commit.Id, Identity, "m");
+        await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => remote.PushTagAsync(tag, Cancellation));
+        await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => remote.PushTagAsync("v1", commit.Id, Cancellation));
+        await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => remote.DeleteTagAsync("v1", commit.Id, Cancellation));
         Assert.False(remote.IsCloneSupported);
         Assert.False(remote.IsFetchSupported);
         await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => remote.CloneAsync(cancellationToken: Cancellation));

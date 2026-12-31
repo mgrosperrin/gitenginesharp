@@ -18,13 +18,7 @@ internal sealed class HaveSelector(MemoryObjectStore store)
     /// <summary>Adds the tip of a branch or a tag.</summary>
     public void AddTip(ObjectId id, CancellationToken cancellationToken)
     {
-        // An annotated tag leads to a commit, sometimes through other tags.
-        while (store.FindType(id) == GitObjectType.Tag)
-        {
-            id = TagFormat.ReadTarget(store.Read(id, cancellationToken)!.Value.Content.Span, store.Algorithm).Id;
-        }
-
-        Enqueue(id, isCommon: false, cancellationToken);
+        Enqueue(store.Peel(id, cancellationToken), isCommon: false, cancellationToken);
     }
 
     /// <summary>Declares that the server has a commit, and thus its history.</summary>
