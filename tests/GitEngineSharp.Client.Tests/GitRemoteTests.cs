@@ -313,6 +313,7 @@ public class GitRemoteTests
         using (var example = ReadmeExample.Connect("token"))
         {
             Assert.True(example.IsPushSupported);
+            Assert.True(example.IsForcePushSupported);
         }
 
         using var repository = new TestRepository();

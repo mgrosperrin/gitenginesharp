@@ -51,7 +51,8 @@ if (result.Status is not (GitPushStatus.Updated or GitPushStatus.AlreadyUpToDate
 }
 ```
 
-- Commits of someone else are never overwritten: if the branch changed after `GetBranchAsync`, it is left as it is and the status is `ReferenceMoved`. `ForcePushAsync`, which replaces the history of a branch, follows the same rule, and nothing bypasses it.
+- `PushAsync` never overwrites the commits of someone else: if the branch changed after `GetBranchAsync`, it is left as it is and the status is `ReferenceMoved`. Nothing bypasses this check.
+- `ForcePushAsync` replaces the history: commits that the branch had when it was read are lost if the new history lacks them, including those of others. Read the branch before the history that you rewrite.
 - A refusal by the server is a result, with its reason. If everything was sent but the answer was lost, `GitPushOutcomeUnknownException` says so: look for the commit in the history before you publish again.
 - Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet. Replacing a file that the original commit stores with Git LFS is refused, unless `GitRepositoryOptions.Lfs` is ignored. `IsAddFileSupported` tells it in advance.
 - Credentials are sent only to the server of the URL, and are removed from error messages.
