@@ -13,7 +13,6 @@ internal sealed class PackWriter : IDisposable
 {
     private const int BufferSize = 16 * 1024;
     private const int FlushThreshold = 64 * 1024;
-    private const int MaxEntryHeaderLength = 10;
 
     private readonly PipeWriter _output;
     private readonly GitHashAlgorithm _algorithm;
@@ -77,7 +76,8 @@ internal sealed class PackWriter : IDisposable
             throw new ArgumentException("An object uses another hash algorithm than the pack.", nameof(source));
         }
 
-        WriteEntryHeader(source.Type, source.Length);
+        var header = _output.GetSpan(PackEntryHeader.MaxLength);
+        Advance(header, PackEntryHeader.Write(header, source.Type, source.Length));
         _encoder.Reset();
         _contentHash.AppendData(GetObjectHeader(source, stackalloc byte[ObjectHeader.MaxLength]));
         if (source.Memory is { } memory)
@@ -165,24 +165,6 @@ internal sealed class PackWriter : IDisposable
         }
 
         return false;
-    }
-
-    /// <summary>Writes the type and the size: 4 bits of size in the first byte, then 7 bits per byte, lowest first.</summary>
-    private void WriteEntryHeader(GitObjectType type, long size)
-    {
-        var header = _output.GetSpan(MaxEntryHeaderLength);
-        var length = 0;
-        var current = ((int)type << 4) | (int)(size & 0x0F);
-        size >>= 4;
-        while (size != 0)
-        {
-            header[length++] = (byte)(current | 0x80);
-            current = (int)(size & 0x7F);
-            size >>= 7;
-        }
-
-        header[length++] = (byte)current;
-        Advance(header, length);
     }
 
     private static ReadOnlySpan<byte> GetObjectHeader(ObjectSource source, Span<byte> buffer) =>
