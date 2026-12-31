@@ -28,7 +28,8 @@ public sealed class GitRemote : IDisposable
     /// </param>
     /// <param name="credentials">What to send to this server, and to no other, or null to stay anonymous.</param>
     /// <param name="options">
-    /// What to do with features that are not supported, or null to fail. No operation depends on them yet.
+    /// What to do with features that are not supported, or null to fail. No operation depends on them yet: the filters of files, such as Git LFS,
+    /// depend on the options of the <see cref="GitTreeBuilder"/>.
     /// </param>
     /// <param name="httpOptions">How to reach the server, or null for the default behavior.</param>
     /// <exception cref="ArgumentException">The URL is invalid, contains credentials or is not encrypted.</exception>
@@ -111,7 +112,9 @@ public sealed class GitRemote : IDisposable
     /// </param>
     /// <returns>What the server did. A refusal is a result, not an exception.</returns>
     /// <remarks>
-    /// Contents are sent as they were added: ".gitattributes" files are not applied, so filters such as Git LFS do not run.
+    /// Contents are sent as they were added: neither line endings nor encodings are converted. If the ".gitattributes" files of the tree assign a
+    /// new or changed file to a filter, such as Git LFS, <see cref="GitTreeBuilder.Build"/> has already refused it, unless its options ignore the
+    /// feature.
     /// </remarks>
     /// <exception cref="ArgumentException">The commit does not match the tree or the branch.</exception>
     /// <exception cref="GitFeatureNotSupportedException">The transport is not supported.</exception>

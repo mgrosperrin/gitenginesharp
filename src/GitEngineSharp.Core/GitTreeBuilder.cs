@@ -1,4 +1,5 @@
 using System.Buffers;
+using GitEngineSharp.Attributes;
 using GitEngineSharp.Features;
 using GitEngineSharp.Hashing;
 using GitEngineSharp.Objects;
@@ -11,6 +12,12 @@ namespace GitEngineSharp;
 /// <remarks>
 /// Paths use "/" and are relative to the root. Those that could harm a checkout are refused: "..", ".git" and their
 /// Windows and macOS variants. Contents are not copied: they must not change until the tree has been sent or stored.
+/// <para>
+/// Contents are stored as they are given: line endings and encodings are not converted. But a file that the ".gitattributes" files of the tree
+/// assign to a filter is refused, since the filter is not run, unless <see cref="GitRepositoryOptions"/> ignores it. "filter=lfs" is Git LFS, for
+/// which a pointer is accepted. Any other name is an external filter, even if Git would ignore it for lack of a definition: there is no
+/// configuration here to tell. Files that are the same as in the original commit are not concerned.
+/// </para>
 /// </remarks>
 public sealed class GitTreeBuilder
 {
@@ -25,7 +32,7 @@ public sealed class GitTreeBuilder
     // The repository and the tree of the commit from which the builder was created, if any.
     private readonly GitRepository? _repository;
     private readonly ObjectId? _originalId;
-    private readonly GitRepositoryOptions _options = new();
+    private readonly GitRepositoryOptions _options;
 
     // What is known to be in the tree of this commit: it will not be sent again.
     private readonly HashSet<ObjectId> _knownIds = [];
@@ -36,19 +43,23 @@ public sealed class GitTreeBuilder
     // The new contents, including those that were removed since.
     private readonly Dictionary<ObjectId, ObjectSource> _blobs = [];
 
+    // The attributes of the tree in its current state, or null if they must be read again.
+    private AttributeReader? _attributes;
+
     /// <summary>Creates an empty tree.</summary>
     /// <param name="algorithm">The hash algorithm of the repository.</param>
-    public GitTreeBuilder(GitHashAlgorithm algorithm = GitHashAlgorithm.Sha1)
+    /// <param name="options">What to do with files that need Git LFS or an external filter. By default, they are refused.</param>
+    public GitTreeBuilder(GitHashAlgorithm algorithm = GitHashAlgorithm.Sha1, GitRepositoryOptions? options = null)
     {
         _ = ObjectId.GetByteLength(algorithm);
         _algorithm = algorithm;
+        _options = options ?? new GitRepositoryOptions();
     }
 
     private GitTreeBuilder(GitRepository repository, ObjectId treeId, GitRepositoryOptions options)
-        : this(repository.HashAlgorithm)
+        : this(repository.HashAlgorithm, options)
     {
         _repository = repository;
-        _options = options;
         _originalId = treeId;
         _knownIds.Add(treeId);
         _root = OpenDirectory(treeId);
@@ -59,7 +70,7 @@ public sealed class GitTreeBuilder
     /// <param name="commitId">
     /// The commit. It must be a parent of the one that will be made with the tree: this is how the server is known to have its files.
     /// </param>
-    /// <param name="options">What to do with files stored with Git LFS. By default, replacing them is refused.</param>
+    /// <param name="options">What to do with files that need Git LFS or an external filter. By default, they are refused.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>A builder that contains all the files of the commit.</returns>
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
@@ -75,9 +86,10 @@ public sealed class GitTreeBuilder
     }
 
     /// <summary>
-    /// Whether a file with any content can have this path. False if the original commit stores it with Git LFS: only another LFS pointer
-    /// is then accepted, unless <see cref="GitRepositoryOptions.Lfs"/> is ignored. Nothing is changed, and other obstacles are not looked for, not
-    /// even unreadable data in the original commit. That file is read from the memory of the repository.
+    /// Whether a file with any content can have this path. False if the original commit stores it with Git LFS, or if the current
+    /// ".gitattributes" files assign it to a filter: only the original content, or another pointer for Git LFS, is then accepted, unless
+    /// <see cref="GitRepositoryOptions"/> ignores the feature. Symbolic links have no filter. Nothing is changed, and other obstacles are not
+    /// looked for, not even unreadable data in the original commit. What must be read is in the memory of the repository.
     /// </summary>
     /// <param name="path">The path of the file.</param>
     /// <returns>Whether nothing unsupported prevents it.</returns>
@@ -87,7 +99,7 @@ public sealed class GitTreeBuilder
         {
             try
             {
-                return CheckLfs(path, content: null, id: null).IsSupported;
+                return CheckFilters(path, content: null, id: null).IsSupported;
             }
             catch (GitException)
             {
@@ -103,7 +115,10 @@ public sealed class GitTreeBuilder
     /// <param name="mode">A file, an executable file or a symbolic link.</param>
     /// <returns>The ID of the content.</returns>
     /// <exception cref="ArgumentException">The path is refused, or conflicts with another one.</exception>
-    /// <exception cref="GitFeatureNotSupportedException">The original commit stores the file with Git LFS, but not this content.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// The file needs Git LFS or an external filter. See <see cref="IsAddFileSupported"/>.
+    /// </exception>
+    /// <exception cref="GitObjectNotFoundException">A ".gitattributes" file that applies to the path is not in the repository.</exception>
     /// <exception cref="GitHashCollisionException">The content is part of a SHA-1 collision attack.</exception>
     public ObjectId AddFile(GitPath path, ReadOnlyMemory<byte> content, GitFileMode mode = GitFileMode.File)
     {
@@ -123,8 +138,9 @@ public sealed class GitTreeBuilder
     /// <returns>The ID of the content.</returns>
     /// <exception cref="ArgumentException">The path is refused, or is that of a directory or a submodule.</exception>
     /// <exception cref="GitFeatureNotSupportedException">
-    /// The original commit stores the file with Git LFS, but not this content. See <see cref="IsAddFileSupported"/>.
+    /// The file needs Git LFS or an external filter. See <see cref="IsAddFileSupported"/>.
     /// </exception>
+    /// <exception cref="GitObjectNotFoundException">A ".gitattributes" file that applies to the path is not in the repository.</exception>
     /// <exception cref="GitHashCollisionException">The content is part of a SHA-1 collision attack.</exception>
     public ObjectId SetFile(GitPath path, ReadOnlyMemory<byte> content, GitFileMode? mode = null)
     {
@@ -137,8 +153,8 @@ public sealed class GitTreeBuilder
         lock (_lock)
         {
             var existing = CheckPathCore(path, mode ?? GitFileMode.File, canReplace: true);
-            CheckLfs(path, content, blob.Id).ThrowIfUnsupported();
             var newMode = mode ?? (existing?.Mode == GitFileMode.Executable ? GitFileMode.Executable : GitFileMode.File);
+            ThrowIfFiltered(path, newMode, content, blob.Id);
             AddNodeCore(path, new Node(null, newMode, blob.Id));
             _blobs[blob.Id] = ObjectSource.FromObject(blob);
         }
@@ -178,6 +194,12 @@ public sealed class GitTreeBuilder
                 }
             }
 
+            var (parent, lastName) = parents[^1];
+            if (parent.Children[lastName].Mode == GitFileMode.Directory || AttributeReader.IsAttributesFile(path))
+            {
+                _attributes = null;
+            }
+
             // Git has no empty directory, except the root.
             for (var i = parents.Count - 1; i >= 0; i--)
             {
@@ -203,21 +225,25 @@ public sealed class GitTreeBuilder
         {
             _root.Children.Clear();
             _root.IsChanged = true;
+            _attributes = null;
         }
     }
 
-    /// <summary>Adds a file whose content is read as a stream, without being held in memory.</summary>
+    /// <summary>Adds a file whose content is read as a stream, without being held in memory unless it is very small.</summary>
     /// <param name="path">The path of the file.</param>
     /// <param name="length">The exact size of the content, in bytes.</param>
     /// <param name="open">
     /// Opens the content from its beginning. Called once now, to compute the ID, then each time the content is sent or
-    /// stored. The streams are disposed after use.
+    /// stored, if it is not held in memory. The streams are disposed after use.
     /// </param>
     /// <param name="mode">A file, an executable file or a symbolic link.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The ID of the content.</returns>
     /// <exception cref="ArgumentException">The path is refused, or conflicts with another one.</exception>
-    /// <exception cref="GitFeatureNotSupportedException">The original commit stores the file with Git LFS, but not this content.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// The file needs Git LFS or an external filter. See <see cref="IsAddFileSupported"/>.
+    /// </exception>
+    /// <exception cref="GitObjectNotFoundException">A ".gitattributes" file that applies to the path is not in the repository.</exception>
     /// <exception cref="IOException">The content does not have the size that was given.</exception>
     /// <exception cref="GitHashCollisionException">The content is part of a SHA-1 collision attack.</exception>
     public async ValueTask<ObjectId> AddFileAsync(
@@ -231,15 +257,21 @@ public sealed class GitTreeBuilder
         ArgumentNullException.ThrowIfNull(open);
         ValidateFileMode(mode);
         CheckPath(path, mode);
-        var id = await ComputeIdAsync(length, open, cancellationToken).ConfigureAwait(false);
-        AddNode(path, mode, ObjectSource.FromStream(id, length, open));
+
+        // What must be read again to look for filters is kept: pointers of Git LFS and attributes files.
+        using var copy = length < LfsPointer.MaxLength || (AttributeReader.IsAttributesFile(path) && length < AttributeFile.MaxLength) ? new MemoryStream() : null;
+        var id = await ComputeIdAsync(length, open, copy, cancellationToken).ConfigureAwait(false);
+        AddNode(path, mode, copy is null ? ObjectSource.FromStream(id, length, open) : ObjectSource.FromObject(GitBlob.Create(copy.ToArray(), _algorithm)));
         return id;
     }
 
     /// <summary>Adds an entry whose object already exists in the repository that will receive the tree.</summary>
     /// <param name="path">The path of the entry.</param>
     /// <param name="mode">What the entry is. For a submodule, the ID is that of its commit.</param>
-    /// <param name="id">The ID of the existing object. Its presence is not checked, nor whether it should be stored with Git LFS.</param>
+    /// <param name="id">
+    /// The ID of the existing object. Its presence is not checked, nor whether it should be stored with a filter such as Git LFS. But if it is
+    /// a ".gitattributes" file, files with a new content cannot be added where it applies unless this builder or its repository has the object.
+    /// </param>
     /// <exception cref="ArgumentException">The path or the ID is refused, or the path conflicts with another one.</exception>
     public void AddExisting(GitPath path, GitFileMode mode, ObjectId id)
     {
@@ -260,12 +292,40 @@ public sealed class GitTreeBuilder
         }
     }
 
+    /// <summary>
+    /// Whether <see cref="Build"/> can work with the current files. False if a new or changed file needs Git LFS or an external filter, that a
+    /// ".gitattributes" file added after it can require. No network access.
+    /// </summary>
+    public bool IsBuildSupported
+    {
+        get
+        {
+            lock (_lock)
+            {
+                try
+                {
+                    return CheckTree().IsSupported;
+                }
+                catch (GitException)
+                {
+                    // Building the tree will report it.
+                    return true;
+                }
+            }
+        }
+    }
+
     /// <summary>Creates the trees. The builder can then be completed and used again.</summary>
     /// <returns>The root directory and the objects it needs.</returns>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// A new or changed file needs Git LFS or an external filter. See <see cref="IsBuildSupported"/>.
+    /// </exception>
+    /// <exception cref="GitObjectNotFoundException">A ".gitattributes" file that applies to such a file is not in the repository.</exception>
     public GitTreeSnapshot Build()
     {
         lock (_lock)
         {
+            CheckTree().ThrowIfUnsupported();
             return BuildCore();
         }
     }
@@ -367,37 +427,150 @@ public sealed class GitTreeBuilder
         return child.Directory;
     }
 
-    /// <summary>Tells whether a file can be replaced: a content would otherwise silently leave Git LFS.</summary>
+    /// <summary>Tells whether a file can have a content: it would otherwise be stored without the filter that it needs.</summary>
     /// <param name="path">The path of the file.</param>
     /// <param name="content">The new content, or null if it is unknown.</param>
     /// <param name="id">Its ID, or null if it is unknown.</param>
-    private OperationSupport CheckLfs(GitPath path, ReadOnlyMemory<byte>? content, ObjectId? id)
+    private OperationSupport CheckFilters(GitPath path, ReadOnlyMemory<byte>? content, ObjectId? id)
     {
         var support = new OperationSupport(_options);
-        if (_repository is null || (content is { } known && LfsPointer.IsPointer(known.Span)))
+        var isLfsContent = content is { } known && LfsPointer.IsStoredAsIs(known.Span);
+        if (FindOriginalFile(path) is { } originalId)
         {
-            return support;
+            if (originalId == id)
+            {
+                return support;
+            }
+
+            if (!isLfsContent
+                && _repository!.Objects.Read(originalId, CancellationToken.None) is { } original
+                && LfsPointer.IsPointer(original.Content.Span))
+            {
+                support.Require(GitFeature.Lfs, $"the content of '{path}'");
+            }
         }
 
-        // In the original commit, whatever was removed since.
-        var entry = new GitTreeEntry(path, GitFileMode.Directory, _originalId!.Value);
+        // An attributes file can apply to itself. The new content matters then, not the current one: only the whole tree can tell.
+        if (support.IsSupported && !AttributeReader.IsAttributesFile(path))
+        {
+            CheckAttributes(support, path, isLfsContent);
+        }
+
+        return support;
+    }
+
+    private void ThrowIfFiltered(GitPath path, GitFileMode mode, ReadOnlyMemory<byte>? content, ObjectId id)
+    {
+        // Git does not convert symbolic links.
+        if (mode != GitFileMode.SymbolicLink)
+        {
+            CheckFilters(path, content, id).ThrowIfUnsupported();
+        }
+    }
+
+    /// <summary>Tells whether all the new or changed files can be stored without a filter.</summary>
+    private OperationSupport CheckTree()
+    {
+        var support = new OperationSupport(_options);
+        var directories = new Stack<(DirectoryNode Directory, byte[] Prefix)>([(_root, [])]);
+        while (support.IsSupported && directories.TryPop(out var current))
+        {
+            foreach (var (name, node) in current.Directory.Children)
+            {
+                var path = new GitPath((byte[])[.. current.Prefix, .. name.Bytes]);
+                if (node.Directory is { IsChanged: true } directory)
+                {
+                    directories.Push((directory, [.. path.Bytes, (byte)'/']));
+                }
+                else if (_blobs.TryGetValue(node.Id, out var blob)
+                    && node.Mode is GitFileMode.File or GitFileMode.Executable
+                    && FindOriginalFile(path) != node.Id)
+                {
+                    CheckAttributes(support, path, blob.Memory is { } content && LfsPointer.IsStoredAsIs(content.Span));
+                }
+            }
+        }
+
+        return support;
+    }
+
+    /// <summary>Records that the attributes assign a file to a filter.</summary>
+    private void CheckAttributes(OperationSupport support, GitPath path, bool isLfsContent)
+    {
+        if (_options.IsIgnored(GitFeature.Lfs) && _options.IsIgnored(GitFeature.ExternalFilter))
+        {
+            return;
+        }
+
+        _attributes ??= new AttributeReader(ReadAttributes);
+        FilterAttribute.Check(_attributes.Get(path)[FilterAttribute.Name], path, isLfsContent, _ => true, support);
+    }
+
+    /// <summary>Reads an attributes file of the tree in its current state, or returns null if there is none. Like Git, ignores its mode.</summary>
+    /// <exception cref="GitObjectNotFoundException">The file exists, but its content is unknown.</exception>
+    private AttributeContent? ReadAttributes(GitPath path)
+    {
+        var directory = _root;
+        IReadOnlyDictionary<GitPath, GitTreeEntry>? unopened = null;
+        Node node = default;
+        foreach (var name in Split(path.Memory))
+        {
+            if (directory is not null)
+            {
+                if (!directory.Children.TryGetValue(name, out node))
+                {
+                    return null;
+                }
+            }
+            else if (unopened is not null && unopened.TryGetValue(name, out var entry))
+            {
+                node = new Node(null, entry.Mode, entry.Id);
+            }
+            else
+            {
+                return null;
+            }
+
+            directory = node.Directory;
+            unopened = directory is null && node.Mode == GitFileMode.Directory && _knownIds.Contains(node.Id) ? ReadOriginal(node.Id) : null;
+        }
+
+        if (node.Mode is GitFileMode.Directory or GitFileMode.Submodule)
+        {
+            return null;
+        }
+
+        var blob = _blobs.GetValueOrDefault(node.Id);
+        if (blob is { Memory: null, Length: >= AttributeFile.MaxLength })
+        {
+            // Too large: Git ignores it.
+            return null;
+        }
+
+        var content = blob?.Memory
+            ?? _repository?.Objects.Read(node.Id, CancellationToken.None)?.Content
+            ?? throw new GitObjectNotFoundException(node.Id);
+        return new AttributeContent(content, IsObject: true);
+    }
+
+    /// <summary>Finds what the original commit has at a path, whatever was removed since. Null if this is not a file.</summary>
+    private ObjectId? FindOriginalFile(GitPath path)
+    {
+        if (_originalId is not { } rootId)
+        {
+            return null;
+        }
+
+        var entry = new GitTreeEntry(path, GitFileMode.Directory, rootId);
         foreach (var name in Split(path.Memory))
         {
             if (entry.Mode != GitFileMode.Directory || !ReadOriginal(entry.Id).TryGetValue(name, out entry))
             {
-                return support;
+                return null;
             }
         }
 
-        if (entry.Mode is GitFileMode.File or GitFileMode.Executable
-            && entry.Id != id
-            && _repository.Objects.Read(entry.Id, CancellationToken.None) is { } original
-            && LfsPointer.IsPointer(original.Content.Span))
-        {
-            support.Require(GitFeature.Lfs, $"the content of '{path}'");
-        }
-
-        return support;
+        return entry.Mode is GitFileMode.File or GitFileMode.Executable ? entry.Id : null;
     }
 
     private static IEnumerable<GitPath> Split(ReadOnlyMemory<byte> path)
@@ -485,7 +658,7 @@ public sealed class GitTreeBuilder
         {
             // Checked again because another path may have been added while a content was being read.
             CheckPathCore(path, mode);
-            CheckLfs(path, blob.Memory, blob.Id).ThrowIfUnsupported();
+            ThrowIfFiltered(path, mode, blob.Memory, blob.Id);
             AddNodeCore(path, new Node(null, mode, blob.Id));
 
             // The last source is the most likely to be still readable, and memory always is.
@@ -522,10 +695,14 @@ public sealed class GitTreeBuilder
 
         parents.ForEach(d => d.IsChanged = true);
         parents[^1].Children[names[^1]] = node;
+        if (node.Mode == GitFileMode.Directory || AttributeReader.IsAttributesFile(path))
+        {
+            _attributes = null;
+        }
     }
 
     private async ValueTask<ObjectId> ComputeIdAsync(
-        long length, Func<CancellationToken, ValueTask<Stream>> open, CancellationToken cancellationToken)
+        long length, Func<CancellationToken, ValueTask<Stream>> open, Stream? copy, CancellationToken cancellationToken)
     {
         using var hasher = new ObjectHasher(_algorithm);
         ObjectHeader.Append(hasher, GitObjectType.Blob, length);
@@ -541,6 +718,7 @@ public sealed class GitTreeBuilder
                 {
                     remaining -= read;
                     hasher.Append(buffer.AsSpan(0, read));
+                    copy?.Write(buffer.AsSpan(0, read));
                 }
             }
 

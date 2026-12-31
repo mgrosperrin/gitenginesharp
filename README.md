@@ -56,7 +56,7 @@ if (result.Status is not (GitPushStatus.Updated or GitPushStatus.AlreadyUpToDate
 - `PushAsync` never overwrites the commits of someone else: if the branch changed after `GetBranchAsync`, it is left as it is and the status is `ReferenceMoved`. Nothing bypasses this check.
 - `ForcePushAsync` replaces the history: commits that the branch had when it was read are lost if the new history lacks them, including those of others. Read the branch before the history that you rewrite.
 - A refusal by the server is a result, with its reason. If everything was sent but the answer was lost, `GitPushOutcomeUnknownException` says so: look for the commit in the history before you publish again.
-- Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet. Replacing a file that the original commit stores with Git LFS is refused, unless `GitRepositoryOptions.Lfs` is ignored. `IsAddFileSupported` tells it in advance.
+- Files are stored exactly as given: line endings and encodings are not converted. A new or changed file that the `.gitattributes` files of the tree assign to Git LFS or to another filter is refused when it is added or when the tree is built, and so is the replacement of a file that the original commit stores with Git LFS. LFS pointers are accepted. `IsAddFileSupported` and `IsBuildSupported` tell it in advance, and the `GitRepositoryOptions` of the builder can ignore it.
 - Credentials are sent only to the server of the URL, and are removed from error messages.
 
 This retrieves the last commit of a branch, in memory too, and lists its files:
@@ -97,7 +97,7 @@ if (!newTree.IsUnchanged)
 
 Nothing is skipped silently. An operation that needs something this library does not support, such as an SSH remote, Git LFS or a hook, throws `GitFeatureNotSupportedException` before changing anything. A property next to each such operation tells in advance whether it can run.
 
-Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. The operations concerned by these options are still to come, and files pushed with `GitRemote` are not checked for Git LFS yet. For a remote, see `GitRemote.IsPushSupported`.
+Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. For now, only `Lfs` and `ExternalFilters` have an effect, on `GitTreeBuilder`: the other operations concerned are still to come. For a remote, see `GitRemote.IsPushSupported`.
 
 ## Third-party software
 

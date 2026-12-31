@@ -9,6 +9,12 @@ internal sealed record ConfigurationSources
     /// <summary>The files of the user, in the order in which they are read. The last one is ".gitconfig".</summary>
     public IReadOnlyList<string> GlobalFiles { get; init; } = [];
 
+    /// <summary>The attributes file of all the users of the computer, or null if it must not be read.</summary>
+    public string? SystemAttributesFile { get; init; }
+
+    /// <summary>The directory of the default files of the user, such as "attributes", or null if it is unknown.</summary>
+    public string? UserDirectory { get; init; }
+
     /// <summary>The directory of the current worktree in the repository, or null outside a repository.</summary>
     public string? GitDirectory { get; init; }
 
@@ -31,9 +37,6 @@ internal sealed record ConfigurationSources
     /// <summary>The home directory, which "~" designates, or null if it is unknown.</summary>
     public string? Home { get; init; }
 
-    /// <summary>The directory of the user for files such as "ignore", or null if it is unknown. The variable GIT_CONFIG_GLOBAL does not change it.</summary>
-    public string? UserDirectory { get; init; }
-
     /// <summary>The keys and the values of the environment variables.</summary>
     public IReadOnlyList<KeyValuePair<string, string>> EnvironmentValues { get; init; } = [];
 
@@ -54,6 +57,9 @@ internal sealed record ConfigurationSources
             SystemFile = IsTrue(getVariable("GIT_CONFIG_NOSYSTEM")) ? null : getVariable("GIT_CONFIG_SYSTEM") ?? FindSystemFile(getVariable("PATH")),
             UserDirectory = userDirectory,
             GlobalFiles = GetGlobalFiles(getVariable, home, userDirectory),
+            SystemAttributesFile = IsTrue(getVariable("GIT_ATTR_NOSYSTEM")) || Path.GetDirectoryName(FindSystemFile(getVariable("PATH"))) is not { } system
+                ? null
+                : Path.Join(system, "gitattributes"),
             EnvironmentValues = ReadValues(getVariable),
         };
     }
