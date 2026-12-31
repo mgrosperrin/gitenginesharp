@@ -45,6 +45,20 @@ internal sealed class TestRepository : IDisposable
 
     private (int ExitCode, byte[] Output, string Error) Start(ReadOnlySpan<byte> input, string[] arguments)
     {
+        using var process = StartProcess(arguments);
+        var error = process.StandardError.ReadToEndAsync();
+        using var output = new MemoryStream();
+        var copy = process.StandardOutput.BaseStream.CopyToAsync(output);
+        process.StandardInput.BaseStream.Write(input);
+        process.StandardInput.Close();
+        Task.WaitAll(copy, error);
+        process.WaitForExit();
+        return (process.ExitCode, output.ToArray(), error.Result);
+    }
+
+    /// <summary>Starts Git without waiting. The three standard streams are redirected.</summary>
+    public Process StartProcess(params string[] arguments)
+    {
         var start = new ProcessStartInfo("git", arguments)
         {
             WorkingDirectory = Path,
@@ -73,15 +87,7 @@ internal sealed class TestRepository : IDisposable
             start.Environment[name] = value;
         }
 
-        using var process = Process.Start(start)!;
-        var error = process.StandardError.ReadToEndAsync();
-        using var output = new MemoryStream();
-        var copy = process.StandardOutput.BaseStream.CopyToAsync(output);
-        process.StandardInput.BaseStream.Write(input);
-        process.StandardInput.Close();
-        Task.WaitAll(copy, error);
-        process.WaitForExit();
-        return (process.ExitCode, output.ToArray(), error.Result);
+        return Process.Start(start)!;
     }
 
     /// <summary>Returns the IDs of the objects in which "git fsck --strict" finds an error.</summary>
