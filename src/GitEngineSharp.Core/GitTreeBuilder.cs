@@ -1,10 +1,13 @@
 using System.Buffers;
+using GitEngineSharp.Features;
 using GitEngineSharp.Hashing;
 using GitEngineSharp.Objects;
 
 namespace GitEngineSharp;
 
-/// <summary>Builds a complete tree in memory, without a disk. Files can be added concurrently.</summary>
+/// <summary>
+/// Builds a complete tree in memory, without a disk, from nothing or from the tree of a commit. Files can be added concurrently.
+/// </summary>
 /// <remarks>
 /// Paths use "/" and are relative to the root. Those that could harm a checkout are refused: "..", ".git" and their
 /// Windows and macOS variants. Contents are not copied: they must not change until the tree has been sent or stored.
@@ -18,6 +21,19 @@ public sealed class GitTreeBuilder
     private readonly GitHashAlgorithm _algorithm;
     private readonly Lock _lock = new();
     private readonly DirectoryNode _root = new();
+
+    // The repository and the tree of the commit from which the builder was created, if any.
+    private readonly GitRepository? _repository;
+    private readonly ObjectId? _originalId;
+    private readonly GitRepositoryOptions _options = new();
+
+    // What is known to be in the tree of this commit: it will not be sent again.
+    private readonly HashSet<ObjectId> _knownIds = [];
+
+    // The directories of this commit that were read, by ID.
+    private readonly Dictionary<ObjectId, IReadOnlyDictionary<GitPath, GitTreeEntry>> _originals = [];
+
+    // The new contents, including those that were removed since.
     private readonly Dictionary<ObjectId, ObjectSource> _blobs = [];
 
     /// <summary>Creates an empty tree.</summary>
@@ -28,20 +44,166 @@ public sealed class GitTreeBuilder
         _algorithm = algorithm;
     }
 
+    private GitTreeBuilder(GitRepository repository, ObjectId treeId, GitRepositoryOptions options)
+        : this(repository.HashAlgorithm)
+    {
+        _repository = repository;
+        _options = options;
+        _originalId = treeId;
+        _knownIds.Add(treeId);
+        _root = OpenDirectory(treeId);
+    }
+
+    /// <summary>Starts from the tree of a commit, in order to change some files. The others are neither read nor sent again.</summary>
+    /// <param name="repository">The repository that has the commit. It must not be disposed before the last build.</param>
+    /// <param name="commitId">
+    /// The commit. It must be a parent of the one that will be made with the tree: this is how the server is known to have its files.
+    /// </param>
+    /// <param name="options">What to do with files stored with Git LFS. By default, replacing them is refused.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A builder that contains all the files of the commit.</returns>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitException">
+    /// The object is not a commit, or its root directory contains a dangerous name. The same applies to other directories when they are
+    /// changed.
+    /// </exception>
+    public static GitTreeBuilder FromCommit(
+        GitRepository repository, ObjectId commitId, GitRepositoryOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(repository);
+        return new GitTreeBuilder(repository, repository.ReadCommit(commitId, cancellationToken).TreeId, options ?? new GitRepositoryOptions());
+    }
+
+    /// <summary>
+    /// Whether a file with any content can have this path. False if the original commit stores it with Git LFS: only another LFS pointer
+    /// is then accepted, unless <see cref="GitRepositoryOptions.Lfs"/> is ignored. Nothing is changed, and other obstacles are not looked for, not
+    /// even unreadable data in the original commit. That file is read from the memory of the repository.
+    /// </summary>
+    /// <param name="path">The path of the file.</param>
+    /// <returns>Whether nothing unsupported prevents it.</returns>
+    public bool IsAddFileSupported(GitPath path)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                return CheckLfs(path, content: null, id: null).IsSupported;
+            }
+            catch (GitException)
+            {
+                // Adding the file will report it.
+                return true;
+            }
+        }
+    }
+
     /// <summary>Adds a file whose content is in memory.</summary>
     /// <param name="path">The path of the file.</param>
     /// <param name="content">The content. For a symbolic link, the path of its target.</param>
     /// <param name="mode">A file, an executable file or a symbolic link.</param>
     /// <returns>The ID of the content.</returns>
     /// <exception cref="ArgumentException">The path is refused, or conflicts with another one.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">The original commit stores the file with Git LFS, but not this content.</exception>
     /// <exception cref="GitHashCollisionException">The content is part of a SHA-1 collision attack.</exception>
     public ObjectId AddFile(GitPath path, ReadOnlyMemory<byte> content, GitFileMode mode = GitFileMode.File)
     {
         ValidateFileMode(mode);
         CheckPath(path, mode);
         var blob = GitBlob.Create(content, _algorithm);
-        AddNode(path, mode, blob.Id, ObjectSource.FromObject(blob));
+        AddNode(path, mode, ObjectSource.FromObject(blob));
         return blob.Id;
+    }
+
+    /// <summary>Adds a file, or replaces the one that has this path.</summary>
+    /// <param name="path">The path of the file.</param>
+    /// <param name="content">The content. For a symbolic link, the path of its target.</param>
+    /// <param name="mode">
+    /// A file, an executable file or a symbolic link. If null, an executable file stays so, and anything else becomes a file.
+    /// </param>
+    /// <returns>The ID of the content.</returns>
+    /// <exception cref="ArgumentException">The path is refused, or is that of a directory or a submodule.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// The original commit stores the file with Git LFS, but not this content. See <see cref="IsAddFileSupported"/>.
+    /// </exception>
+    /// <exception cref="GitHashCollisionException">The content is part of a SHA-1 collision attack.</exception>
+    public ObjectId SetFile(GitPath path, ReadOnlyMemory<byte> content, GitFileMode? mode = null)
+    {
+        if (mode is { } given)
+        {
+            ValidateFileMode(given);
+        }
+
+        var blob = GitBlob.Create(content, _algorithm);
+        lock (_lock)
+        {
+            var existing = CheckPathCore(path, mode ?? GitFileMode.File, canReplace: true);
+            CheckLfs(path, content, blob.Id).ThrowIfUnsupported();
+            var newMode = mode ?? (existing?.Mode == GitFileMode.Executable ? GitFileMode.Executable : GitFileMode.File);
+            AddNodeCore(path, new Node(null, newMode, blob.Id));
+            _blobs[blob.Id] = ObjectSource.FromObject(blob);
+        }
+
+        return blob.Id;
+    }
+
+    /// <summary>Removes a file, or a directory with all that it contains.</summary>
+    /// <param name="path">The path to remove.</param>
+    /// <returns>Whether there was something to remove.</returns>
+    /// <exception cref="ArgumentException">The path is refused.</exception>
+    public bool Remove(GitPath path)
+    {
+        lock (_lock)
+        {
+            // The mode of what is removed does not matter: only names that no builder can contain are refused.
+            CheckPathCore(path, GitFileMode.File, canReplace: true, isRemoval: true);
+            var parents = new List<(DirectoryNode Directory, GitPath Name)>();
+            var directory = _root;
+            var names = Split(path.Memory).ToList();
+            foreach (var name in names)
+            {
+                parents.Add((directory, name));
+                if (!directory.Children.TryGetValue(name, out var child))
+                {
+                    return false;
+                }
+
+                if (parents.Count < names.Count)
+                {
+                    if (Open(directory, name, child) is not { } next)
+                    {
+                        return false;
+                    }
+
+                    directory = next;
+                }
+            }
+
+            // Git has no empty directory, except the root.
+            for (var i = parents.Count - 1; i >= 0; i--)
+            {
+                if (i == parents.Count - 1 || parents[i + 1].Directory.Children.Count == 0)
+                {
+                    parents[i].Directory.Children.Remove(parents[i].Name);
+                }
+
+                parents[i].Directory.IsChanged = true;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Removes everything, in order to supply a complete set of files. Those that the original commit already has at the same place, or
+    /// in the same directory, will not be sent again. The protection of files stored with Git LFS still applies.
+    /// </summary>
+    public void Clear()
+    {
+        lock (_lock)
+        {
+            _root.Children.Clear();
+            _root.IsChanged = true;
+        }
     }
 
     /// <summary>Adds a file whose content is read as a stream, without being held in memory.</summary>
@@ -55,6 +217,7 @@ public sealed class GitTreeBuilder
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The ID of the content.</returns>
     /// <exception cref="ArgumentException">The path is refused, or conflicts with another one.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">The original commit stores the file with Git LFS, but not this content.</exception>
     /// <exception cref="IOException">The content does not have the size that was given.</exception>
     /// <exception cref="GitHashCollisionException">The content is part of a SHA-1 collision attack.</exception>
     public async ValueTask<ObjectId> AddFileAsync(
@@ -69,14 +232,14 @@ public sealed class GitTreeBuilder
         ValidateFileMode(mode);
         CheckPath(path, mode);
         var id = await ComputeIdAsync(length, open, cancellationToken).ConfigureAwait(false);
-        AddNode(path, mode, id, ObjectSource.FromStream(id, length, open));
+        AddNode(path, mode, ObjectSource.FromStream(id, length, open));
         return id;
     }
 
     /// <summary>Adds an entry whose object already exists in the repository that will receive the tree.</summary>
     /// <param name="path">The path of the entry.</param>
     /// <param name="mode">What the entry is. For a submodule, the ID is that of its commit.</param>
-    /// <param name="id">The ID of the existing object. Its presence is not checked.</param>
+    /// <param name="id">The ID of the existing object. Its presence is not checked, nor whether it should be stored with Git LFS.</param>
     /// <exception cref="ArgumentException">The path or the ID is refused, or the path conflicts with another one.</exception>
     public void AddExisting(GitPath path, GitFileMode mode, ObjectId id)
     {
@@ -90,7 +253,11 @@ public sealed class GitTreeBuilder
             throw new ArgumentException("The ID is null or uses another hash algorithm.", nameof(id));
         }
 
-        AddNode(path, mode, id, null);
+        lock (_lock)
+        {
+            CheckPathCore(path, mode);
+            AddNodeCore(path, new Node(null, mode, id));
+        }
     }
 
     /// <summary>Creates the trees. The builder can then be completed and used again.</summary>
@@ -105,29 +272,144 @@ public sealed class GitTreeBuilder
 
     private GitTreeSnapshot BuildCore()
     {
-        var trees = new Dictionary<ObjectId, ObjectSource>();
+        var objects = new Dictionary<ObjectId, ObjectSource>();
         GitTree? root = null;
 
         // From the deepest directories to the root, without recursion: the depth comes from the caller.
         var directories = new List<DirectoryNode> { _root };
         for (var i = 0; i < directories.Count; i++)
         {
-            directories.AddRange(directories[i].Children.Values.Select(c => c.Directory).OfType<DirectoryNode>());
+            directories.AddRange(directories[i].Children.Values.Select(c => c.Directory).OfType<DirectoryNode>().Where(d => d.IsChanged));
         }
 
         var ids = new Dictionary<DirectoryNode, ObjectId>(directories.Count);
         for (var i = directories.Count - 1; i >= 0; i--)
         {
-            root = GitTree.Create(
-                directories[i].Children.Select(c => c.Value.Directory is { } child
-                    ? new GitTreeEntry(c.Key, GitFileMode.Directory, ids[child])
-                    : new GitTreeEntry(c.Key, c.Value.Mode, c.Value.Id)),
-                _algorithm);
+            // Unchanged directories are kept as they are, even if Git would write them in another way today.
+            root = !directories[i].IsChanged && _originalId is { } original
+                ? _repository!.ReadTree(original)
+                : GitTree.Create(
+                    directories[i].Children.Select(c => new GitTreeEntry(
+                        c.Key, c.Value.Mode, c.Value.Directory is { IsChanged: true } child ? ids[child] : c.Value.Id)),
+                    _algorithm);
             ids.Add(directories[i], root.Id);
-            trees.TryAdd(root.Id, ObjectSource.FromObject(root));
+            AddObject(root.Id, ObjectSource.FromObject(root));
+            foreach (var child in directories[i].Children.Values)
+            {
+                AddObject(child.Id, _blobs.GetValueOrDefault(child.Id));
+            }
         }
 
-        return new GitTreeSnapshot(root!, [.. trees.Values, .. _blobs.Values]);
+        return new GitTreeSnapshot(root!, objects.Values, isUnchanged: root!.Id == _originalId);
+
+        void AddObject(ObjectId id, ObjectSource? source)
+        {
+            if (source is not null && !_knownIds.Contains(id))
+            {
+                objects.TryAdd(id, source);
+            }
+        }
+    }
+
+    /// <summary>Reads a directory of the original commit, in order to change it.</summary>
+    private DirectoryNode OpenDirectory(ObjectId id)
+    {
+        var directory = new DirectoryNode { IsChanged = false, Original = ReadOriginal(id) };
+        foreach (var entry in _repository!.ReadTree(id).Entries)
+        {
+            if (!TreeNameRules.IsAllowed(entry.Name.Bytes, entry.Mode)
+                || !directory.Children.TryAdd(entry.Name, new Node(null, entry.Mode, entry.Id)))
+            {
+                throw new GitInvalidDataException(
+                    $"The tree {id} cannot be changed: it contains '{UntrustedText.Neutralize(entry.Name.ToString())}', which is dangerous or duplicated.");
+            }
+        }
+
+        return directory;
+    }
+
+    /// <summary>Reads what a directory of the original commit contains, whatever the names. All of it is then known.</summary>
+    private IReadOnlyDictionary<GitPath, GitTreeEntry> ReadOriginal(ObjectId id)
+    {
+        if (!_originals.TryGetValue(id, out var original))
+        {
+            var entries = new Dictionary<GitPath, GitTreeEntry>();
+            foreach (var entry in _repository!.ReadTree(id).Entries)
+            {
+                entries[entry.Name] = entry;
+                _knownIds.Add(entry.Id);
+            }
+
+            original = entries;
+            _originals.Add(id, original);
+        }
+
+        return original;
+    }
+
+    /// <summary>
+    /// Creates an empty directory. If the original commit had one there, its files are known nevertheless: they are not sent again.
+    /// </summary>
+    private DirectoryNode CreateDirectory(DirectoryNode parent, GitPath name) =>
+        parent.Original.TryGetValue(name, out var original) && original.Mode == GitFileMode.Directory
+            ? new DirectoryNode { Original = ReadOriginal(original.Id) }
+            : new DirectoryNode();
+
+    /// <summary>Gives a directory that contains another one, and reads it if necessary. Null if this is not a directory that is known.</summary>
+    private DirectoryNode? Open(DirectoryNode parent, GitPath name, Node child)
+    {
+        if (child.Directory is null && child.Mode == GitFileMode.Directory && _knownIds.Contains(child.Id))
+        {
+            child = child with { Directory = OpenDirectory(child.Id) };
+            parent.Children[name] = child;
+        }
+
+        return child.Directory;
+    }
+
+    /// <summary>Tells whether a file can be replaced: a content would otherwise silently leave Git LFS.</summary>
+    /// <param name="path">The path of the file.</param>
+    /// <param name="content">The new content, or null if it is unknown.</param>
+    /// <param name="id">Its ID, or null if it is unknown.</param>
+    private OperationSupport CheckLfs(GitPath path, ReadOnlyMemory<byte>? content, ObjectId? id)
+    {
+        var support = new OperationSupport(_options);
+        if (_repository is null || (content is { } known && LfsPointer.IsPointer(known.Span)))
+        {
+            return support;
+        }
+
+        // In the original commit, whatever was removed since.
+        var entry = new GitTreeEntry(path, GitFileMode.Directory, _originalId!.Value);
+        foreach (var name in Split(path.Memory))
+        {
+            if (entry.Mode != GitFileMode.Directory || !ReadOriginal(entry.Id).TryGetValue(name, out entry))
+            {
+                return support;
+            }
+        }
+
+        if (entry.Mode is GitFileMode.File or GitFileMode.Executable
+            && entry.Id != id
+            && _repository.Objects.Read(entry.Id, CancellationToken.None) is { } original
+            && LfsPointer.IsPointer(original.Content.Span))
+        {
+            support.Require(GitFeature.Lfs, $"the content of '{path}'");
+        }
+
+        return support;
+    }
+
+    private static IEnumerable<GitPath> Split(ReadOnlyMemory<byte> path)
+    {
+        int separator;
+        while ((separator = path.Span.IndexOf((byte)'/')) >= 0)
+        {
+            yield return new GitPath(path[..separator]);
+            path = path[(separator + 1)..];
+        }
+
+        yield return new GitPath(path);
     }
 
     private static void ValidateFileMode(GitFileMode mode)
@@ -147,7 +429,12 @@ public sealed class GitTreeBuilder
         }
     }
 
-    private void CheckPathCore(GitPath path, GitFileMode mode)
+    /// <param name="path">The path.</param>
+    /// <param name="mode">What will have this path.</param>
+    /// <param name="canReplace">Whether a file can already have this path.</param>
+    /// <param name="isRemoval">Whether anything can already have this path.</param>
+    /// <returns>The file that has this path, if any.</returns>
+    private Node? CheckPathCore(GitPath path, GitFileMode mode, bool canReplace = false, bool isRemoval = false)
     {
         DirectoryNode? directory = _root;
         var rest = path.Memory;
@@ -166,14 +453,17 @@ public sealed class GitTreeBuilder
                 throw new ArgumentException($"The path has more than {MaxDepth} levels, which Git refuses.", nameof(path));
             }
 
+            Node? existing = null;
             if (directory is not null && directory.Children.TryGetValue(name, out var child))
             {
-                if (isLast || child.Directory is null)
+                var isReplaceable = isRemoval || (isLast && canReplace && child.Mode is not (GitFileMode.Directory or GitFileMode.Submodule));
+                directory = isLast ? null : Open(directory, name, child);
+                if (directory is null && !isReplaceable)
                 {
                     throw new ArgumentException($"The path '{path}' conflicts with another one.", nameof(path));
                 }
 
-                directory = child.Directory;
+                existing = child;
             }
             else
             {
@@ -182,47 +472,56 @@ public sealed class GitTreeBuilder
 
             if (isLast)
             {
-                return;
+                return existing;
             }
 
             rest = rest[(separator + 1)..];
         }
     }
 
-    private void AddNode(GitPath path, GitFileMode mode, ObjectId id, ObjectSource? blob)
+    private void AddNode(GitPath path, GitFileMode mode, ObjectSource blob)
     {
         lock (_lock)
         {
             // Checked again because another path may have been added while a content was being read.
             CheckPathCore(path, mode);
-            AddNodeCore(path, mode, id);
-            if (blob is not null)
+            CheckLfs(path, blob.Memory, blob.Id).ThrowIfUnsupported();
+            AddNodeCore(path, new Node(null, mode, blob.Id));
+
+            // The last source is the most likely to be still readable, and memory always is.
+            if (blob.Memory is not null || _blobs.GetValueOrDefault(blob.Id)?.Memory is null)
             {
-                _blobs.TryAdd(id, blob);
+                _blobs[blob.Id] = blob;
             }
         }
     }
 
-    private void AddNodeCore(GitPath path, GitFileMode mode, ObjectId id)
+    private void AddNodeCore(GitPath path, Node node)
     {
         // Copied because the memory of the path belongs to the caller.
-        ReadOnlyMemory<byte> rest = path.Bytes.ToArray();
-        var directory = _root;
-        int separator;
-        while ((separator = rest.Span.IndexOf((byte)'/')) >= 0)
+        var names = Split(path.Bytes.ToArray()).ToList();
+        var parents = new List<DirectoryNode> { _root };
+        while (parents.Count < names.Count
+            && parents[^1].Children.TryGetValue(names[parents.Count - 1], out var child)
+            && Open(parents[^1], names[parents.Count - 1], child) is { } directory)
         {
-            var name = new GitPath(rest[..separator]);
-            if (!directory.Children.TryGetValue(name, out var child))
-            {
-                child = new Node(new DirectoryNode(), GitFileMode.Directory, default);
-                directory.Children.Add(name, child);
-            }
-
-            directory = child.Directory!;
-            rest = rest[(separator + 1)..];
+            parents.Add(directory);
         }
 
-        directory.Children.Add(new GitPath(rest), new Node(null, mode, id));
+        // All the directories to create are read before the first one is attached: a failure changes nothing.
+        var existingCount = parents.Count;
+        while (parents.Count < names.Count)
+        {
+            parents.Add(CreateDirectory(parents[^1], names[parents.Count - 1]));
+        }
+
+        for (var i = existingCount; i < parents.Count; i++)
+        {
+            parents[i - 1].Children.Add(names[i - 1], new Node(parents[i], GitFileMode.Directory, default));
+        }
+
+        parents.ForEach(d => d.IsChanged = true);
+        parents[^1].Children[names[^1]] = node;
     }
 
     private async ValueTask<ObjectId> ComputeIdAsync(
@@ -255,10 +554,18 @@ public sealed class GitTreeBuilder
         }
     }
 
+    /// <param name="Directory">The content of a directory, or null if it was not read.</param>
+    /// <param name="Mode">What this is.</param>
+    /// <param name="Id">The object, except for a directory that has changed.</param>
     private readonly record struct Node(DirectoryNode? Directory, GitFileMode Mode, ObjectId Id);
 
     private sealed class DirectoryNode
     {
         public Dictionary<GitPath, Node> Children { get; } = [];
+
+        /// <summary>What the directory contained in the original commit.</summary>
+        public IReadOnlyDictionary<GitPath, GitTreeEntry> Original { get; init; } = new Dictionary<GitPath, GitTreeEntry>();
+
+        public bool IsChanged { get; set; } = true;
     }
 }

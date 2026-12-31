@@ -21,6 +21,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | History listed like `git log`: order, range, paths, first parent; a truncated history is reported | Available |
 | Nearest tag and number of commits, as `git describe` and `git rev-list --count` give them | Available |
 | Merge bases, as `git merge-base --all` gives them | Available |
+| Some files of a commit changed or removed, and only what is new sent | Available |
 | Clone and fetch in memory over HTTPS: chosen branches, tags, limited depth | Available |
 | Comparison of two contents line by line, written as hunks that `git apply` accepts. The whitespace options of Git are available; as with Git, a patch made with them may not apply | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
@@ -51,7 +52,7 @@ if (result.Status is not (GitPushStatus.Updated or GitPushStatus.AlreadyUpToDate
 
 - Commits of someone else are never overwritten: if the branch changed after `GetBranchAsync`, it is left as it is and the status is `ReferenceMoved`.
 - A refusal by the server is a result, with its reason. If everything was sent but the answer was lost, `GitPushOutcomeUnknownException` says so: look for the commit in the history before you publish again.
-- Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet.
+- Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet. Replacing a file that the original commit stores with Git LFS is refused, unless `GitRepositoryOptions.Lfs` is ignored. `IsAddFileSupported` tells it in advance.
 - Credentials are sent only to the server of the URL, and are removed from error messages.
 
 This retrieves the last commit of a branch, in memory too, and lists its files:
@@ -62,6 +63,25 @@ var latest = repository.ReadCommit(repository.Head.TargetId!.Value, cancellation
 foreach (var entry in repository.ReadTree(latest.TreeId, cancellationToken).Entries)
 {
     Console.WriteLine($"{entry.Mode} {entry.Name}");
+}
+```
+
+This then changes some files of the branch. The others are neither sent again nor removed:
+
+```csharp
+var branch = await remote.GetBranchAsync("main", cancellationToken);
+await remote.FetchAsync(repository, new GitFetchOptions { Branches = ["main"], Depth = 1 }, cancellationToken);
+
+var edit = GitTreeBuilder.FromCommit(repository, branch.CommitId!.Value, cancellationToken: cancellationToken);
+edit.SetFile("version.txt", "2.0.0\n"u8.ToArray());
+edit.Remove("src/build.sh");
+var newTree = edit.Build();
+if (!newTree.IsUnchanged)
+{
+    var ada = new GitIdentity("Ada", "ada@example.com", DateTimeOffset.Now);
+    var change = GitCommit.Create(newTree.Id, [branch.CommitId.Value], ada, ada, "Version 2.0.0");
+    var published = await remote.PushAsync(change, newTree, branch, cancellationToken);
+    Console.WriteLine(published.Status);
 }
 ```
 

@@ -50,6 +50,44 @@ public class GitRemoteTests
         Assert.Equal(GitPushStatus.AlreadyUpToDate, (await remote.PushAsync(second, secondTree, main, Cancellation)).Status);
     }
 
+    [Fact]
+    public async Task Only_what_changed_in_a_commit_is_sent()
+    {
+        using var repository = new TestRepository();
+        long received = 0;
+        var serve = GitHttpBackend.Serve(repository);
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            received += context.Request.ContentLength ?? 0;
+            await serve(context);
+        });
+        using var client = TestServer.CreateClient();
+        using var remote = Connect(server, client);
+        var main = await remote.GetBranchAsync("main", Cancellation);
+        var files = new GitTreeBuilder();
+        var big = new byte[200_000];
+        new Random(1).NextBytes(big);
+        files.AddFile("assets/big", big);
+        files.AddFile("source/a", "1"u8.ToArray());
+        var tree = files.Build();
+        await remote.PushAsync(GitCommit.Create(tree.Id, [], Identity, Identity, "m"), tree, main, Cancellation);
+
+        using var clone = await remote.CloneAsync(new GitFetchOptions { Depth = 1 }, Cancellation);
+        main = await remote.GetBranchAsync("main", Cancellation);
+        var edit = GitTreeBuilder.FromCommit(clone, main.CommitId!.Value, cancellationToken: Cancellation);
+        edit.SetFile("source/a", "2"u8.ToArray());
+        tree = edit.Build();
+        received = 0;
+        var result = await remote.PushAsync(GitCommit.Create(tree.Id, [main.CommitId.Value], Identity, Identity, "m"), tree, main, Cancellation);
+
+        Assert.Equal(GitPushStatus.Updated, result.Status);
+        Assert.Equal(3, tree.ObjectCount);
+        Assert.InRange(received, 0, 2_000);
+        Assert.Equal("2", repository.Git("show", "main:source/a"));
+        Assert.Equal("assets/big\nsource/a", repository.Git("ls-tree", "-r", "--name-only", "main"));
+        repository.Git("fsck", "--strict", "--full");
+    }
+
     [Theory]
     [InlineData(GitHashAlgorithm.Sha1)]
     [InlineData(GitHashAlgorithm.Sha256)]
@@ -226,6 +264,7 @@ public class GitRemoteTests
         var readme = ReadResource("README.md");
         Assert.Contains($"using GitEngineSharp;\n\n{GetRegion(source, "connect")}\n{GetRegion(source, "push")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "clone")}\n```", readme, StringComparison.Ordinal);
+        Assert.Contains($"```csharp\n{GetRegion(source, "edit")}\n```", readme, StringComparison.Ordinal);
         using (var example = ReadmeExample.Connect("token"))
         {
             Assert.True(example.IsPushSupported);
@@ -238,7 +277,7 @@ public class GitRemoteTests
         await ReadmeExample.RunAsync(remote, Cancellation);
 
         await ReadmeExample.CloneAsync(remote, Cancellation);
-        Assert.Equal("README.md\nsrc/build.sh", repository.Git("ls-tree", "-r", "--name-only", "main"));
+        Assert.Equal("README.md\nversion.txt", repository.Git("ls-tree", "-r", "--name-only", "main"));
     }
 
     [Theory]
