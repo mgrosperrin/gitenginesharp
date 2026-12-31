@@ -57,13 +57,29 @@ internal sealed class WorkingTreeWalker
         CancellationToken cancellationToken) =>
         untracked == GitUntrackedFilesMode.None
             ? new UntrackedFiles([], [])
-            : new WorkingTreeWalker(repository, index, untracked, ignored).Walk(cancellationToken);
+            : new WorkingTreeWalker(repository, index, untracked, ignored).Walk(default, IgnoreDirectory.Open(repository), cancellationToken);
 
-    private UntrackedFiles Walk(CancellationToken cancellationToken)
+    /// <summary>Lists all the files of a directory.</summary>
+    /// <param name="repository">The repository, which must have a working tree.</param>
+    /// <param name="index">The tracked files.</param>
+    /// <param name="path">The path of the directory, or an empty one for the whole working tree. It must not be behind a link.</param>
+    /// <param name="rules">What is ignored in the directory.</param>
+    /// <param name="includesIgnored">Whether to list the ignored files too.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <inheritdoc cref="Walk(DiskRepository, StagingIndex, GitUntrackedFilesMode, GitIgnoredFilesMode, CancellationToken)"/>
+    public static UntrackedFiles WalkDirectory(
+        DiskRepository repository, StagingIndex index, GitPath path, IgnoreDirectory rules, bool includesIgnored, CancellationToken cancellationToken)
     {
-        var root = _repository.WorkTree ?? throw new ArgumentException("The repository has no working tree.");
+        var ignored = includesIgnored ? GitIgnoredFilesMode.Traditional : GitIgnoredFilesMode.None;
+        return new WorkingTreeWalker(repository, index, GitUntrackedFilesMode.All, ignored).Walk(path, rules, cancellationToken);
+    }
+
+    private UntrackedFiles Walk(GitPath start, IgnoreDirectory rules, CancellationToken cancellationToken)
+    {
+        var filePath = Path.Join(_repository.WorkTree, start.ToString());
+        byte[] prefix = start.IsEmpty ? [] : [.. start.Bytes, (byte)'/'];
         var directories = new Stack<Directory>();
-        directories.Push(new Directory(IgnoreDirectory.Open(_repository), root, [], isCollapsed: false, 0, 0) { Entries = ReadEntries(root) });
+        directories.Push(new Directory(rules, filePath, prefix, isCollapsed: false, 0, 0) { Entries = ReadEntries(filePath) });
         while (directories.TryPeek(out var directory))
         {
             cancellationToken.ThrowIfCancellationRequested();

@@ -30,6 +30,23 @@ internal static class StatusSample
         return DiskRepository.Open(git.Path, options ?? new GitRepositoryOptions(), environment with { IsOwned = _ => true });
     }
 
+    /// <summary>Opens the repository with the identities that <see cref="TestRepository"/> gives to Git.</summary>
+    public static GitRepository OpenRepository(this TestRepository git, GitRepositoryOptions? options = null)
+    {
+        var environment = RepositoryEnvironment.Read(name => git.Environment.GetValueOrDefault(name) ?? name switch
+        {
+            "GIT_CONFIG_NOSYSTEM" or "GIT_ATTR_NOSYSTEM" => "1",
+            "GIT_CONFIG_GLOBAL" => Path.Join(git.Root, "empty.config"),
+            "GIT_AUTHOR_NAME" => "Author",
+            "GIT_AUTHOR_EMAIL" => "author@example.com",
+            "GIT_COMMITTER_NAME" => "Committer",
+            "GIT_COMMITTER_EMAIL" => "committer@example.com",
+            "GIT_AUTHOR_DATE" or "GIT_COMMITTER_DATE" => TestRepository.Date,
+            _ => null,
+        });
+        return GitRepository.Open(git.Path, options, environment with { IsOwned = _ => true });
+    }
+
     public static DiskObjectStore OpenObjectStore(this DiskRepository repository) => new(
         repository.Location.CommonDirectory, repository.Format.HashAlgorithm, DiskObjectOptions.Read(repository.Configuration), PackLimits.Default);
 
@@ -69,7 +86,7 @@ internal static class StatusSample
     }
 
     /// <summary>Writes a copy of the index in which nothing is known about the files, so that Git compares their content.</summary>
-    private static string WriteIndexWithoutStamps(this TestRepository git)
+    public static string WriteIndexWithoutStamps(this TestRepository git)
     {
         var index = git.OpenIndex(git.Open().Format.HashAlgorithm).Read(IndexSample.Token);
         var path = Path.Join(git.Root, "without-stamps.index");

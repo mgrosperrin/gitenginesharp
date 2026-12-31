@@ -35,6 +35,10 @@ internal sealed class SubmoduleSettings(
             ?? GetSetting("diff.ignoreSubmodules")
             ?? IgnoredSubmoduleChanges.None;
 
+    /// <summary>Whether ".gitmodules" gives a submodule at a path.</summary>
+    /// <inheritdoc cref="Get"/>
+    public bool Contains(GitPath path) => _submodules.Value.ContainsKey(path);
+
     private static Dictionary<GitPath, Submodule> Read(
         DiskRepository repository, IObjectStore objects, StagingIndex index, WorkingTreeFiles files, Func<GitTree?> readHeadTree)
     {

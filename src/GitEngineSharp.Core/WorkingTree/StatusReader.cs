@@ -47,7 +47,7 @@ internal sealed class StatusReader(DiskRepository repository, IObjectStore objec
         var startSeconds = FileStamp.Split(DateTime.UtcNow).Seconds;
         var indexFile = IndexFile.Create(repository);
         var index = indexFile.Read(cancellationToken);
-        CheckSparse(index);
+        CheckSparse(repository, index);
 
         var head = references.Find("HEAD") ?? throw new GitException("The repository has no HEAD.");
         var headTreeId = head.TargetId is { } id ? new CommitGraph(objects).Get(id, cancellationToken).TreeId : default(ObjectId?);
@@ -236,7 +236,7 @@ internal sealed class StatusReader(DiskRepository repository, IObjectStore objec
     /// Refuses the cases in which files that are deliberately missing change the result: Git then reads ".gitignore" files in the index, and
     /// looks again at the files that came back.
     /// </summary>
-    private void CheckSparse(StagingIndex index)
+    public static void CheckSparse(DiskRepository repository, StagingIndex index)
     {
         var isSparse = repository.Configuration.GetBoolean("core.sparseCheckout") == true;
         foreach (var entry in index.Entries)

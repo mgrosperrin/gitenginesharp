@@ -24,6 +24,8 @@ internal static class FeatureText
         GitFeature.Checkout => "Writing files in a working directory",
         GitFeature.TransferSetting => "This setting about the exchanges with a server",
         GitFeature.UnencryptedTransport => "The http:// transport without the consent of the application",
+        GitFeature.CommitSetting => "This setting or this state about the creation of commits",
+        GitFeature.Submodule => "This operation on a submodule",
         _ => throw new ArgumentOutOfRangeException(nameof(feature)),
     };
 
