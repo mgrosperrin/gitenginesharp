@@ -16,15 +16,16 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
         var repository = new GitRepository(session.Algorithm);
         try
         {
-            var references = await ReceiveAsync(repository, server, acceptsLimits: true, cancellationToken).ConfigureAwait(false);
+            var serverBranch = FindServerBranch(server, DefaultBranch);
+            var references = await ReceiveAsync(repository, server, serverBranch, acceptsLimits: true, cancellationToken).ConfigureAwait(false);
             var values = references.ToDictionary(r => r.Destination, r => ReferenceValue.To(r.Source.Id!.Value));
-            var head = FindHead(server) ?? DefaultBranch;
-            if (FindRemoteHead(server) is { } remoteHead && values.ContainsKey(remoteHead))
+            var head = ChooseBranch(serverBranch) ?? DefaultBranch;
+            if (GetRemoteHead(serverBranch) is { } remoteHead && values.ContainsKey(remoteHead))
             {
                 values[$"refs/remotes/{settings.RemoteName}/HEAD"] = ReferenceValue.To(remoteHead);
             }
 
-            if (IsDetached(server))
+            if (IsDetached(server, serverBranch))
             {
                 values["HEAD"] = ReferenceValue.To(server.Head!.Id!.Value);
             }
@@ -47,10 +48,113 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
         }
     }
 
+    /// <param name="directory">Where to create the repository.</param>
+    /// <param name="options">How to create it.</param>
+    /// <param name="environment">What the environment variables say.</param>
+    /// <param name="url">The URL of the server, without credentials.</param>
+    /// <param name="check">Checks that the new repository, whose configuration can come from a template, allows a fetch.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    public async ValueTask<GitRepository> CloneToDiskAsync(
+        NewDirectory directory,
+        GitCloneOptions options,
+        RepositoryEnvironment environment,
+        string url,
+        Action<GitRepository> check,
+        CancellationToken cancellationToken)
+    {
+        var server = await ServerReferences.ReadAsync(session, settings.GetPrefixes(), cancellationToken).ConfigureAwait(false);
+        var repository = GitRepository.Create(
+            directory.FullPath,
+            new GitRepositoryCreationOptions { IsBare = options.IsBare, HashAlgorithm = session.Algorithm, RepositoryOptions = options.RepositoryOptions },
+            environment);
+        try
+        {
+            check(repository);
+            var configuration = repository.Configuration!;
+            WriteRemote(configuration, options.IsBare, url);
+            var acceptsLimits = settings.Depth is not null || configuration.GetBoolean("clone.rejectShallow") != true;
+            var serverBranch = FindServerBranch(server, $"{BranchPrefix}{configuration.GetString("init.defaultBranch") ?? "master"}");
+            var stored = await ReceiveAsync(repository, server, serverBranch, acceptsLimits, cancellationToken).ConfigureAwait(false);
+            var references = (DiskReferenceStore)repository.References;
+            references.CreatePacked(stored.Select(s => (s.Destination, s.Source.Id!.Value, GetPeeled(repository, s.Source.Id.Value, cancellationToken))));
+
+            var updates = new List<ReferenceUpdate>();
+            var message = $"clone: from {url}";
+            if (IsDetached(server, serverBranch))
+            {
+                updates.Add(new ReferenceUpdate("HEAD", ReferenceValue.To(server.Head!.Id!.Value)) { FollowsSymbolic = false, Message = message });
+            }
+            else
+            {
+                if (ChooseBranch(serverBranch) is { } branch)
+                {
+                    references.Update([new ReferenceUpdate("HEAD", ReferenceValue.To(branch))], CancellationToken.None);
+                }
+
+                // If the server does not say what its current branch is, it can nevertheless have one of the default name.
+                var head = references.Read("HEAD")!.Value.Target!.Value;
+                var tip = server.Find(head);
+                if (!options.IsBare)
+                {
+                    if (tip is not null)
+                    {
+                        updates.Add(new ReferenceUpdate(head, ReferenceValue.To(tip.Id!.Value)) { Message = message });
+                    }
+
+                    WriteBranch(configuration, head);
+                }
+            }
+
+            if (!options.IsBare && GetRemoteHead(serverBranch) is { } remoteHead && stored.Any(s => s.Destination == remoteHead))
+            {
+                updates.Add(new ReferenceUpdate($"refs/remotes/{settings.RemoteName}/HEAD", ReferenceValue.To(remoteHead)) { Message = message });
+            }
+
+            references.Update(updates, CancellationToken.None);
+            return repository;
+        }
+        catch
+        {
+            repository.Dispose();
+            throw;
+        }
+    }
+
+    private static ObjectId? GetPeeled(GitRepository repository, ObjectId id, CancellationToken cancellationToken) =>
+        repository.Objects.FindType(id) == GitObjectType.Tag ? repository.Objects.Peel(id, cancellationToken) : null;
+
+    /// <summary>Remembers the server and what to fetch from it.</summary>
+    private void WriteRemote(GitConfiguration configuration, bool isBare, string url)
+    {
+        var section = $"remote.{settings.RemoteName}";
+        configuration.Set($"{section}.url", url);
+        if (settings.Tags == GitTagFetchMode.None)
+        {
+            configuration.Set($"{section}.tagOpt", "--no-tags");
+        }
+
+        foreach (var branch in isBare ? [] : settings.Branches ?? ["*"])
+        {
+            configuration.Add($"{section}.fetch", $"+{BranchPrefix}{branch}:refs/remotes/{settings.RemoteName}/{branch}");
+        }
+    }
+
+    /// <summary>Remembers from which branch of the server the current one comes.</summary>
+    private void WriteBranch(GitConfiguration configuration, GitPath name)
+    {
+        var section = $"branch.{name.ToString()[BranchPrefix.Length..]}";
+        configuration.Set($"{section}.remote", settings.RemoteName);
+        configuration.Set($"{section}.merge", name.ToString());
+        if (configuration.GetString("branch.autoSetupRebase") is "always" or "remote")
+        {
+            configuration.Set($"{section}.rebase", "true");
+        }
+    }
+
     /// <summary>Receives the objects of a new repository, and adds them to it.</summary>
     /// <returns>The references to store: the branches of the server and the tags.</returns>
     private async ValueTask<IReadOnlyCollection<StoredReference>> ReceiveAsync(
-        GitRepository repository, ServerReferences server, bool acceptsLimits, CancellationToken cancellationToken)
+        GitRepository repository, ServerReferences server, GitPath? serverBranch, bool acceptsLimits, CancellationToken cancellationToken)
     {
         var selection = new FetchSelection(settings, server);
 
@@ -63,7 +167,7 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
         {
             // Like Git, a complete clone takes all the tags.
             tips.AddRange(tags.Except(tips).ToList());
-            if (IsDetached(server))
+            if (IsDetached(server, serverBranch))
             {
                 tips.Add(server.Head!);
             }
@@ -94,18 +198,34 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
     }
 
     /// <summary>Whether the clone must designate a commit instead of a branch.</summary>
-    private bool IsDetached(ServerReferences server) =>
-        settings.Branches is null && server.Head is { Id: not null, SymbolicTarget: null };
+    private bool IsDetached(ServerReferences server, GitPath? serverBranch) =>
+        settings.Branches is null && serverBranch is null && server.Head is { Id: not null };
 
-    /// <summary>The current branch of the clone, or null if the server does not say it.</summary>
-    private GitPath? FindHead(ServerReferences server) =>
-        settings.Branches is [var chosen, ..] ? BranchPrefix + chosen : GetServerBranch(server);
+    /// <summary>The current branch of the clone, or null if nothing tells it.</summary>
+    private GitPath? ChooseBranch(GitPath? serverBranch) => settings.Branches is [var chosen, ..] ? BranchPrefix + chosen : serverBranch;
 
-    /// <summary>The local reference of the current branch of the server, or null if there is none.</summary>
-    private GitPath? FindRemoteHead(ServerReferences server) => GetServerBranch(server) is { } branch
+    /// <summary>The local reference of the current branch of the server, or null if it is unknown.</summary>
+    private GitPath? GetRemoteHead(GitPath? serverBranch) => serverBranch is { } branch
         ? new GitPath((byte[])[.. new GitPath($"refs/remotes/{settings.RemoteName}/").Bytes, .. branch.Bytes[BranchPrefix.Length..]])
         : default(GitPath?);
 
-    private static GitPath? GetServerBranch(ServerReferences server) =>
-        server.Head?.SymbolicTarget is { } target && target.Bytes.StartsWith("refs/heads/"u8) && ReferenceNameRules.IsValid(target.Bytes) ? target : default(GitPath?);
+    /// <summary>
+    /// Finds the current branch of a server, or null if it is unknown. As Git, if the server only gives a commit, prefers a branch that
+    /// designates it.
+    /// </summary>
+    private static GitPath? FindServerBranch(ServerReferences server, GitPath defaultBranch)
+    {
+        if (server.Head?.SymbolicTarget is { } target)
+        {
+            return target.Bytes.StartsWith("refs/heads/"u8) && ReferenceNameRules.IsValid(target.Bytes) ? target : default(GitPath?);
+        }
+
+        var candidates = server.Head?.Id is { } id
+            ? server.All.Where(r => r.Id == id && r.Name.Bytes.StartsWith("refs/heads/"u8)).Select(r => r.Name).ToList()
+            : [];
+        return candidates.Contains(defaultBranch) ? defaultBranch
+            : candidates.Contains("refs/heads/master") ? "refs/heads/master"
+            : candidates.Count > 0 ? candidates[0]
+            : default(GitPath?);
+    }
 }

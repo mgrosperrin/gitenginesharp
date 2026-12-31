@@ -6,7 +6,8 @@ namespace GitEngineSharp.Fetching;
 /// <summary>What to retrieve, from the options and from the configuration of the repository.</summary>
 internal sealed class FetchSettings
 {
-    private const string DefaultRemoteName = "origin";
+    public const string DefaultRemoteName = "origin";
+
     private const string TagRule = "refs/tags/*:refs/tags/*";
 
     private FetchSettings(GitFetchOptions options, string remoteName)
@@ -51,6 +52,17 @@ internal sealed class FetchSettings
     /// <exception cref="ArgumentException">An option is invalid.</exception>
     public static FetchSettings Create(GitFetchOptions options, string? remoteName = null) =>
         new(options, options.RemoteName ?? remoteName ?? DefaultRemoteName);
+
+    /// <summary>Settings for a clone to the disk.</summary>
+    /// <param name="options">The options.</param>
+    /// <param name="configuration">The configuration of the user.</param>
+    /// <param name="isBare">Whether the branches of the clone are those of the server.</param>
+    /// <exception cref="ArgumentException">An option is invalid.</exception>
+    public static FetchSettings CreateForClone(GitFetchOptions options, GitConfiguration configuration, bool isBare)
+    {
+        var settings = Create(options, configuration.GetString("clone.defaultRemoteName"));
+        return isBare ? new FetchSettings(options, settings.RemoteName) { Rules = [Refspec.Parse("+refs/heads/*:refs/heads/*")] } : settings;
+    }
 
     /// <summary>Settings for a repository. As Git, uses what its configuration says about the server.</summary>
     /// <param name="options">The options, which prevail over the configuration.</param>

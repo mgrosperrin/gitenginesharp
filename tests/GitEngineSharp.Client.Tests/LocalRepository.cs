@@ -82,11 +82,12 @@ internal sealed partial class LocalRepository(TestRepository git, string path)
     public string GetState(string url)
     {
         var result = new List<string> { Git("for-each-ref", "--format=%(refname) %(objectname) %(symref)"), Read("HEAD")! };
-        foreach (var name in new[] { "FETCH_HEAD", "shallow", "config" })
+        foreach (var name in new[] { "FETCH_HEAD", "shallow" })
         {
             result.AddRange($"[{name}]", Read(name) ?? "none");
         }
 
+        result.AddRange(Git("config", "--local", "--list").Split('\n').Order(StringComparer.Ordinal));
         var logs = new DirectoryInfo(Path.Join(GitDirectory, "logs"));
         var files = logs.Exists ? logs.GetFiles("*", SearchOption.AllDirectories) : [];
         foreach (var file in files.OrderBy(f => f.FullName, StringComparer.Ordinal))
