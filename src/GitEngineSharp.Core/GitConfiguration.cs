@@ -24,6 +24,9 @@ public sealed class GitConfiguration
     /// <summary>All the values, in the order in which they are read: the last one of a key takes precedence.</summary>
     public IReadOnlyList<GitConfigurationEntry> Entries => _snapshot.Entries;
 
+    /// <summary>The directory of the user for files such as "ignore", or null if it is unknown.</summary>
+    internal string? UserDirectory => _sources.UserDirectory;
+
     /// <summary>Reads the configuration that applies outside any repository.</summary>
     /// <returns>The configuration.</returns>
     /// <exception cref="GitInvalidDataException">A file is invalid.</exception>

@@ -12,6 +12,7 @@ internal sealed class WildcardPattern
     private readonly bool _isPath;
     private readonly bool _ignoreCase;
     private readonly bool _isValid;
+    private readonly int _minimumLength;
 
     /// <param name="pattern">The pattern.</param>
     /// <param name="isPath">Whether only "**" can match a slash. Otherwise, everything can.</param>
@@ -21,6 +22,7 @@ internal sealed class WildcardPattern
         _isPath = isPath;
         _ignoreCase = ignoreCase;
         _isValid = TryParse(pattern);
+        _minimumLength = _tokens.Count(token => token.Kind is TokenKind.Byte or TokenKind.Any or TokenKind.Set);
     }
 
     private enum TokenKind
@@ -45,7 +47,8 @@ internal sealed class WildcardPattern
     /// <summary>Whether the pattern matches the whole text. An invalid pattern matches nothing, as in Git.</summary>
     public bool IsMatch(ReadOnlySpan<byte> text)
     {
-        if (!_isValid)
+        // The length is a cheap test, which matters for a very long pattern.
+        if (!_isValid || text.Length < _minimumLength)
         {
             return false;
         }
@@ -194,7 +197,7 @@ internal sealed class WildcardPattern
                 kind = TokenKind.Directories;
                 end++;
             }
-            else if (!isAlone || end < pattern.Length)
+            else if (!isAlone || (end < pattern.Length && !pattern[end..].StartsWith("\\/"u8)))
             {
                 kind = TokenKind.Name;
             }
