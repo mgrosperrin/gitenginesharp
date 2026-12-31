@@ -17,5 +17,20 @@ internal static class Sample
 
     public static nint LoadLibrary() => NativeLibrary.Load("sample");
 
+    public static object CreateComObject() => new ComClass();
+
+    public static object? CreateFromProgId() =>
+        OperatingSystem.IsWindows() ? Type.GetTypeFromProgID("Sample") : null;
+
+    public static ProcessStartInfo DescribeProcess() => new("git");
+
+    public static Action FromPointer(nint pointer) => Marshal.GetDelegateForFunctionPointer<Action>(pointer);
+
+    public static System.Runtime.Loader.AssemblyLoadContext LoadContext() =>
+        System.Runtime.Loader.AssemblyLoadContext.Default;
+
     public static unsafe int CallPointer(nint pointer) => ((delegate* unmanaged<int>)pointer)();
+
+    [ComImport, Guid("00000000-0000-0000-0000-000000000001")]
+    private class ComClass;
 }

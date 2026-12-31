@@ -17,10 +17,26 @@ public class GuardTests
     public void Client_package_is_fully_managed_and_depends_only_on_Core() =>
         Assert.Empty(ScanPackage(Client, Core));
 
+    [Fact]
+    public void No_other_package_is_produced()
+    {
+        var version = GetMetadata("PackageVersion");
+
+        Assert.Equal(
+            [$"{Client}.{version}.nupkg", $"{Core}.{version}.nupkg"],
+            Directory.GetFiles(GetMetadata("PackageDirectory"), $"*.{version}.nupkg").Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
     [Theory]
     [InlineData("P/Invoke: NativeCall")]
+    [InlineData("COM import: ComClass")]
+    [InlineData("embedded resource: sample.bin")]
+    [InlineData("forbidden member: System.Type.GetTypeFromProgID")]
     [InlineData("forbidden type: System.Diagnostics.Process")]
+    [InlineData("forbidden type: System.Diagnostics.ProcessStartInfo")]
+    [InlineData("forbidden type: System.Runtime.InteropServices.Marshal")]
     [InlineData("forbidden type: System.Runtime.InteropServices.NativeLibrary")]
+    [InlineData("forbidden type: System.Runtime.Loader.AssemblyLoadContext")]
     [InlineData("unmanaged function pointer call")]
     public void Scanner_detects_forbidden_code(string expected)
     {
@@ -47,6 +63,14 @@ public class GuardTests
         using var package = CreatePackage(($"lib/net11.0/{Core}.dll", "\u007fELF not managed"u8.ToArray()));
 
         Assert.Contains("native binary", PackageScanner.Scan(package, Core));
+    }
+
+    [Fact]
+    public void Scanner_detects_a_missing_library()
+    {
+        using var package = CreatePackage();
+
+        Assert.Contains("missing library", PackageScanner.Scan(package, Core));
     }
 
     [Fact]

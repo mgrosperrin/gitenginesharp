@@ -8,18 +8,28 @@ namespace GitEngineSharp.Packaging.Tests;
 /// <summary>Finds what a shipped assembly must not contain: native code and process launching.</summary>
 internal static class AssemblyScanner
 {
+    private const string InteropNamespace = "System.Runtime.InteropServices";
+
+    /// <summary>The only interop types that stay within managed memory. Everything else in the namespace is refused.</summary>
+    private static readonly HashSet<string> AllowedInteropTypes =
+    [
+        $"{InteropNamespace}.CollectionsMarshal",
+        $"{InteropNamespace}.ImmutableCollectionsMarshal",
+        $"{InteropNamespace}.InAttribute",
+        $"{InteropNamespace}.MemoryMarshal",
+    ];
+
     private static readonly HashSet<string> ForbiddenTypes =
     [
         "System.Diagnostics.Process",
         "System.Diagnostics.ProcessStartInfo",
-        "System.Runtime.InteropServices.NativeLibrary",
-        "System.Runtime.InteropServices.DllImportAttribute",
-        "System.Runtime.InteropServices.LibraryImportAttribute",
+        "System.Runtime.Loader.AssemblyLoadContext",
     ];
 
     private static readonly HashSet<string> ForbiddenMembers =
     [
-        "System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer",
+        "System.Type.GetTypeFromCLSID",
+        "System.Type.GetTypeFromProgID",
     ];
 
     public static IReadOnlyList<string> Scan(Stream assembly)
@@ -37,6 +47,20 @@ internal static class AssemblyScanner
         }
 
         var metadata = pe.GetMetadataReader();
+        foreach (var handle in metadata.ManifestResources)
+        {
+            findings.Add($"embedded resource: {metadata.GetString(metadata.GetManifestResource(handle).Name)}");
+        }
+
+        foreach (var handle in metadata.TypeDefinitions)
+        {
+            var type = metadata.GetTypeDefinition(handle);
+            if (type.Attributes.HasFlag(TypeAttributes.Import))
+            {
+                findings.Add($"COM import: {metadata.GetString(type.Name)}");
+            }
+        }
+
         foreach (var handle in metadata.MethodDefinitions)
         {
             var method = metadata.GetMethodDefinition(handle);
@@ -49,7 +73,7 @@ internal static class AssemblyScanner
         foreach (var handle in metadata.TypeReferences)
         {
             var name = GetFullName(metadata, handle);
-            if (ForbiddenTypes.Contains(name))
+            if (ForbiddenTypes.Contains(name) || IsForbiddenInterop(name))
             {
                 findings.Add($"forbidden type: {name}");
             }
@@ -82,6 +106,9 @@ internal static class AssemblyScanner
 
         return findings;
     }
+
+    private static bool IsForbiddenInterop(string name) =>
+        name.StartsWith(InteropNamespace, StringComparison.Ordinal) && !AllowedInteropTypes.Contains(name);
 
     private static string GetFullName(MetadataReader metadata, TypeReferenceHandle handle)
     {

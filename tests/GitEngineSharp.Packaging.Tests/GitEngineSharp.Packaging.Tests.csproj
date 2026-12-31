@@ -12,6 +12,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Stands for a native binary hidden in a resource. -->
+    <EmbeddedResource Include="sample.bin" LogicalName="sample.bin" />
+  </ItemGroup>
+
+  <ItemGroup>
     <AssemblyMetadata Include="PackageDirectory" Value="$(ArtifactsPath)/package/$(Configuration.ToLowerInvariant())" />
     <AssemblyMetadata Include="PackageVersion" Value="$(PackageVersion)" />
   </ItemGroup>
