@@ -21,12 +21,14 @@ internal sealed class DirectoryRenames
     /// </summary>
     public static (DirectoryRenames Ours, DirectoryRenames Theirs) Find(MergeSideChanges ours, MergeSideChanges theirs, CancellationToken cancellationToken)
     {
-        // Only a directory to which the other side has added a file matters, with those that it contains, even on the other side.
-        var (ourTargets, theirTargets) = (GetTargets(ours, theirs), GetTargets(theirs, ours));
-        var relevant = ourTargets.Union(theirTargets).ToHashSet();
-        var ourRenames = Find(ours, ourTargets, relevant, cancellationToken);
-        var theirRenames = Find(theirs, theirTargets, relevant, cancellationToken);
-        foreach (var directory in ourRenames._newDirectories.Keys.Where(theirRenames.Contains).ToList())
+        var ourDestinations = FindDestinations(ours, theirs);
+        var theirDestinations = FindDestinations(theirs, ours);
+
+        // As observed in Git, what is inside such a directory is looked at too, on both sides.
+        var parents = ourDestinations.Union(theirDestinations).ToHashSet();
+        var ourRenames = Decide(CountVotes(ours, ourDestinations, parents, cancellationToken));
+        var theirRenames = Decide(CountVotes(theirs, theirDestinations, parents, cancellationToken));
+        foreach (var directory in ourRenames._newDirectories.Keys.Intersect(theirRenames._newDirectories.Keys).ToList())
         {
             ourRenames._newDirectories.Remove(directory);
             theirRenames._newDirectories.Remove(directory);
@@ -34,7 +36,8 @@ internal sealed class DirectoryRenames
 
         return (ourRenames, theirRenames);
 
-        static HashSet<GitPath> GetTargets(MergeSideChanges side, MergeSideChanges other) =>
+        // The directories that a side no longer has, and to which the other one has added files: only these must be known.
+        static HashSet<GitPath> FindDestinations(MergeSideChanges side, MergeSideChanges other) =>
             [.. other.AddedPaths.Select(p => p.GetDirectory()).Where(side.RemovedDirectories.Contains)];
     }
 
@@ -45,7 +48,7 @@ internal sealed class DirectoryRenames
     /// <returns>The new directory and the new path, or null if the file stays where it is.</returns>
     public (GitPath NewDirectory, GitPath NewPath)? Find(GitPath path)
     {
-        for (var directory = path.GetDirectory(); !directory.IsEmpty; directory = directory.GetDirectory())
+        foreach (var directory in GetSelfAndAbove(path.GetDirectory()))
         {
             if (_newDirectories.TryGetValue(directory, out var newDirectory))
             {
@@ -57,79 +60,66 @@ internal sealed class DirectoryRenames
         return null;
     }
 
-    private static DirectoryRenames Find(
-        MergeSideChanges side, HashSet<GitPath> targets, HashSet<GitPath> relevant, CancellationToken cancellationToken)
+    /// <summary>Each renamed file votes for the new place of its directory, and sometimes of those above.</summary>
+    /// <returns>For each old and new directory, the number of files.</returns>
+    private static Dictionary<(GitPath Old, GitPath New), int> CountVotes(
+        MergeSideChanges side, HashSet<GitPath> destinations, HashSet<GitPath> parents, CancellationToken cancellationToken)
     {
-        var counts = new Dictionary<GitPath, Dictionary<GitPath, int>>();
-        foreach (var change in side.Changes.Where(c => c.Kind == GitChangeKind.Renamed))
+        // Files that moved together are handled together.
+        var moves = side.Changes.Where(c => c.Kind == GitChangeKind.Renamed)
+            .CountBy(c => (Old: c.Old!.Value.Path.GetDirectory(), New: c.New!.Value.Path.GetDirectory()));
+        var votes = new Dictionary<(GitPath Old, GitPath New), int>();
+        foreach (var (move, count) in moves)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Count(change.Old!.Value.Path.GetDirectory(), change.New!.Value.Path.GetDirectory());
+            var above = GetMovesAbove(move.Old, move.New).Where(m => destinations.Contains(m.Old));
+            var isNeeded = side.RemovedDirectories.Contains(move.Old) && GetSelfAndAbove(move.Old).Any(parents.Contains);
+            foreach (var vote in isNeeded ? above.Prepend(move) : above)
+            {
+                votes[vote] = votes.GetValueOrDefault(vote) + count;
+            }
         }
 
+        return votes;
+    }
+
+    /// <summary>Follows the majority. Without one, a directory is undecided.</summary>
+    private static DirectoryRenames Decide(Dictionary<(GitPath Old, GitPath New), int> votes)
+    {
         var result = new DirectoryRenames();
         var undecided = new List<GitPath>();
-        foreach (var (directory, destinations) in counts)
+        foreach (var choices in votes.GroupBy(v => v.Key.Old, v => (v.Key.New, Count: v.Value)))
         {
-            var highest = destinations.Values.Max();
-            if (destinations.Where(d => d.Value == highest).Take(2).ToList() is [var single])
+            var best = choices.OrderByDescending(c => c.Count).Take(2).ToList();
+            if (best.Count == 2 && best[0].Count == best[1].Count)
             {
-                result._newDirectories.Add(directory, single.Key);
+                undecided.Add(choices.Key);
             }
             else
             {
-                undecided.Add(directory);
+                result._newDirectories.Add(choices.Key, best[0].New);
             }
         }
 
         undecided.Sort();
         result.Undecided = undecided;
         return result;
-
-        // A renamed file counts for its directory, and for those above as long as the names at the end are the same: from "a/b/c/file" to
-        // "x/b/c/file", "a/b/c" became "x/b/c", "a/b" became "x/b" and "a" became "x".
-        void Count(GitPath oldDirectory, GitPath newDirectory)
-        {
-            for (var isParent = true; side.RemovedDirectories.Contains(oldDirectory); isParent = false)
-            {
-                // As in Git, a directory that only matters because of one above it gets the files that it contains directly.
-                var isTarget = targets.Contains(oldDirectory);
-                if (!isTarget && !IsInside(oldDirectory, relevant))
-                {
-                    return;
-                }
-
-                if (isTarget || isParent)
-                {
-                    if (!counts.TryGetValue(oldDirectory, out var destinations))
-                    {
-                        counts.Add(oldDirectory, destinations = []);
-                    }
-
-                    destinations[newDirectory] = destinations.GetValueOrDefault(newDirectory) + 1;
-                }
-
-                if (newDirectory.IsEmpty || oldDirectory.GetName() != newDirectory.GetName())
-                {
-                    return;
-                }
-
-                (oldDirectory, newDirectory) = (oldDirectory.GetDirectory(), newDirectory.GetDirectory());
-            }
-        }
     }
 
-    private static bool IsInside(GitPath directory, HashSet<GitPath> directories)
-    {
-        while (!directory.IsEmpty)
-        {
-            directory = directory.GetDirectory();
-            if (directories.Contains(directory))
-            {
-                return true;
-            }
-        }
+    /// <summary>
+    /// The moves that explain that of a directory: if "a/b/c" became "x/b/c", then "a/b" became "x/b", and "a" became "x". The names that
+    /// are the same at the end are removed one by one.
+    /// </summary>
+    private static IEnumerable<(GitPath Old, GitPath New)> GetMovesAbove(GitPath oldDirectory, GitPath newDirectory) =>
+        GetSelfAndAbove(oldDirectory).Zip(GetSelfAndAbove(newDirectory))
+            .TakeWhile(m => m.First.GetName() == m.Second.GetName())
+            .Select(m => (m.First.GetDirectory(), m.Second.GetDirectory()));
 
-        return false;
+    private static IEnumerable<GitPath> GetSelfAndAbove(GitPath directory)
+    {
+        for (; !directory.IsEmpty; directory = directory.GetDirectory())
+        {
+            yield return directory;
+        }
     }
 }

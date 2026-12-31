@@ -19,20 +19,19 @@ internal sealed class PackReader(
 
     /// <summary>Rebuilds an object, following its deltas without recursion.</summary>
     /// <exception cref="GitInvalidDataException">The pack is corrupted, or the object exceeds a limit.</exception>
-    public PackObject Read(long offset, CancellationToken cancellationToken)
-    {
-        if (!_inflaters.TryTake(out var inflater))
-        {
-            inflater = new Inflater();
-        }
+    public PackObject Read(long offset, CancellationToken cancellationToken) => Inflate(inflater => Read(offset, inflater, cancellationToken));
 
-        try
+    /// <summary>The announced size of an object, without rebuilding it. That of a delta is at the start of its data.</summary>
+    /// <exception cref="GitInvalidDataException">The pack is corrupted.</exception>
+    public long ReadLength(long offset)
+    {
+        var (header, dataOffset) = ReadHeader(storage, offset, algorithm);
+        return header.IsDelta ? Inflate(ReadDelta) : header.Length;
+
+        long ReadDelta(Inflater inflater)
         {
-            return Read(offset, inflater, cancellationToken);
-        }
-        finally
-        {
-            _inflaters.Add(inflater);
+            Span<byte> start = stackalloc byte[Delta.MaxLengthsLength];
+            return Delta.ReadResultLength(start[..inflater.ReadStart(storage, dataOffset, header.Length, start)]);
         }
     }
 
@@ -59,6 +58,23 @@ internal sealed class PackReader(
         while (_inflaters.TryTake(out var inflater))
         {
             inflater.Dispose();
+        }
+    }
+
+    private T Inflate<T>(Func<Inflater, T> read)
+    {
+        if (!_inflaters.TryTake(out var inflater))
+        {
+            inflater = new Inflater();
+        }
+
+        try
+        {
+            return read(inflater);
+        }
+        finally
+        {
+            _inflaters.Add(inflater);
         }
     }
 

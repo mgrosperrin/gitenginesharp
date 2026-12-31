@@ -3,7 +3,19 @@ namespace GitEngineSharp.Packs;
 /// <summary>A list of instructions that rebuild an object from another one.</summary>
 internal static class Delta
 {
+    /// <summary>The most that the two sizes at the start of a delta can take.</summary>
+    public const int MaxLengthsLength = 20;
+
     private const int DefaultCopyLength = 0x10000;
+
+    /// <summary>The announced size of the object that a delta gives.</summary>
+    /// <param name="start">The start of the delta.</param>
+    /// <exception cref="GitInvalidDataException">The delta is malformed.</exception>
+    public static long ReadResultLength(ReadOnlySpan<byte> start)
+    {
+        ReadLength(ref start);
+        return ReadLength(ref start);
+    }
 
     /// <summary>Rebuilds an object. Nothing is allocated before the instructions are known to give the announced size.</summary>
     /// <exception cref="GitInvalidDataException">The delta is malformed, does not fit the base or gives a too large object.</exception>

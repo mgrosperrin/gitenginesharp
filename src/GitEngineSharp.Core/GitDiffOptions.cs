@@ -10,7 +10,11 @@ public sealed class GitDiffOptions
     public IReadOnlyCollection<GitPath> Paths { get; init; } = [];
 
     /// <summary>Whether to look for renamed files, and for copied ones.</summary>
-    public GitRenameDetection RenameDetection { get; init; }
+    public GitRenameDetection RenameDetection
+    {
+        get;
+        init => field = Enum.IsDefined(value) ? value : throw new ArgumentOutOfRangeException(nameof(value));
+    }
 
     /// <summary>
     /// The part of the content, from 1 to 100 percent, that a renamed or copied file must share with the original: "git diff -M50%".

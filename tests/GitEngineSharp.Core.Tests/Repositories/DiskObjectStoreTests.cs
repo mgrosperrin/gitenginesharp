@@ -467,10 +467,12 @@ public sealed class DiskObjectStoreTests : IDisposable
             Assert.Equal(type, store.FindType(id));
             var value = store.Read(id, Token)!.Value;
             Assert.Equal(type, value.Type);
+            Assert.Equal(value.Content.Length, store.FindLength(id));
             Assert.Equal(id, ObjectHeader.ComputeId(type, value.Content.Span, algorithm));
         }
 
         Assert.Null(store.FindType(ObjectId.Parse(new string('1', objects[0].Id.ToString().Length))));
+        Assert.Null(store.FindLength(ObjectId.Parse(new string('1', objects[0].Id.ToString().Length))));
     }
 
     private static DiskObjectStore Open(TestRepository git, GitHashAlgorithm algorithm = GitHashAlgorithm.Sha1) =>

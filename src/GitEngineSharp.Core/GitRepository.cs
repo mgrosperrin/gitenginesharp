@@ -216,8 +216,7 @@ public sealed class GitRepository : IDisposable
     /// <exception cref="ArgumentException">A path is invalid.</exception>
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
     /// <exception cref="GitException">
-    /// An ID designates a file, an object is corrupted, a file to compare exceeds 1 GB, or there are millions of changes, which a small
-    /// hostile repository can describe.
+    /// An ID designates a file, an object is corrupted, or there are millions of changes, which a small hostile repository can describe.
     /// </exception>
     public GitFileChanges GetChanges(
         ObjectId? oldId, ObjectId? newId, GitDiffOptions? options = null, CancellationToken cancellationToken = default)
@@ -243,6 +242,11 @@ public sealed class GitRepository : IDisposable
         Objects.Dispose();
         ChangeLock.Dispose();
     }
+
+    /// <summary>The size of a file, without reading its content.</summary>
+    /// <exception cref="GitObjectNotFoundException">The object is not in the repository.</exception>
+    /// <exception cref="GitInvalidDataException">The object is corrupted.</exception>
+    internal long ReadLength(ObjectId id) => Objects.FindLength(id) ?? throw new GitObjectNotFoundException(id);
 
     private ObjectId? FindTree(ObjectId? id, CancellationToken cancellationToken)
     {

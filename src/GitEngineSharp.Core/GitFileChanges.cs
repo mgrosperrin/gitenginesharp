@@ -14,8 +14,9 @@ public sealed class GitFileChanges : IReadOnlyList<GitFileChange>
     }
 
     /// <summary>
-    /// Whether there were too many files to compare: see <see cref="GitDiffOptions.RenameLimit"/>. As in Git, renames and copies with
-    /// a changed content may then be listed as additions and deletions.
+    /// Whether some files were not compared, because there were too many of them, as in Git (see <see cref="GitDiffOptions.RenameLimit"/>),
+    /// or because they exceed 512 MB, a limit that Git does not have. Renames and copies with a changed content may then be listed as
+    /// additions and deletions.
     /// </summary>
     public bool IsRenameDetectionLimited { get; }
 

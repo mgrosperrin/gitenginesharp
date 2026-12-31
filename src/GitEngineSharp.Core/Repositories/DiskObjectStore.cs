@@ -68,6 +68,9 @@ internal sealed class DiskObjectStore : IObjectStore
     public GitObjectType? FindType(ObjectId id) =>
         Find<GitObjectType?>(id, (reader, offset) => reader.ReadType(offset), loose => loose.ReadHeader(id)?.Type);
 
+    public long? FindLength(ObjectId id) =>
+        Find<long?>(id, (reader, offset) => reader.ReadLength(offset), loose => loose.ReadHeader(id)?.Length);
+
     public PackObject? Read(ObjectId id, CancellationToken cancellationToken) => Find<PackObject?>(
         id, (reader, offset) => reader.Read(offset, cancellationToken), loose => loose.Read(id, _limits.MaxContentLength, cancellationToken));
 

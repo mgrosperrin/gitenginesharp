@@ -15,6 +15,10 @@ internal interface IObjectStore : IDisposable
     /// <exception cref="GitInvalidDataException">The object is corrupted.</exception>
     GitObjectType? FindType(ObjectId id);
 
+    /// <summary>The announced size of an object, or null if it is not there. The content is not read: only reading it confirms the size.</summary>
+    /// <exception cref="GitInvalidDataException">The object is corrupted.</exception>
+    long? FindLength(ObjectId id);
+
     /// <summary>Reads an object, or returns null if it is not there. Whether the content matches the ID is not checked.</summary>
     /// <exception cref="GitInvalidDataException">The object is corrupted, or is too large to be held in memory.</exception>
     PackObject? Read(ObjectId id, CancellationToken cancellationToken);

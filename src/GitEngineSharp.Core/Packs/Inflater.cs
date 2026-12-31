@@ -90,5 +90,37 @@ internal sealed class Inflater : IDisposable
         }
     }
 
+    /// <summary>Decompresses only the start of an object that is already stored.</summary>
+    /// <returns>How many bytes were read: fewer than asked if the object is smaller.</returns>
+    /// <exception cref="GitInvalidDataException">The data are malformed.</exception>
+    public int ReadStart(IPackStorage storage, long offset, long length, Span<byte> destination)
+    {
+        Start(length);
+        var total = 0;
+        while (true)
+        {
+            var read = storage.Read(offset, _input.AsSpan(0, 256));
+            if (read == 0)
+            {
+                throw new GitInvalidDataException("The pack ends in the middle of an object.");
+            }
+
+            offset += read;
+            var source = _input.AsSpan(0, read);
+            while (!source.IsEmpty)
+            {
+                var isDone = Continue(source, out var consumed, out var data);
+                source = source[consumed..];
+                data = data[..Math.Min(data.Length, destination.Length - total)];
+                data.CopyTo(destination[total..]);
+                total += data.Length;
+                if (isDone || total == destination.Length)
+                {
+                    return total;
+                }
+            }
+        }
+    }
+
     public void Dispose() => _decoder.Dispose();
 }

@@ -20,14 +20,14 @@ internal sealed class RenameDetector(GitRepository repository, RenameSettings se
     private readonly List<Source> _sources = [];
     private readonly List<Destination> _destinations = [];
 
-    /// <summary>Whether there were too many files to compare all of them.</summary>
+    /// <summary>Whether some files were not compared, because they were too many or too large.</summary>
     public bool IsLimited { get; private set; }
 
     /// <summary>Replaces some additions and deletions by renames and copies. Can only be called once.</summary>
     /// <param name="changes">Changes without any rename. Their order is kept.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <exception cref="GitObjectNotFoundException">A file is not in the repository.</exception>
-    /// <exception cref="GitException">A file is corrupted or exceeds 1 GB.</exception>
+    /// <exception cref="GitException">A file is corrupted.</exception>
     public IReadOnlyList<GitFileChange> Detect(IReadOnlyList<GitFileChange> changes, CancellationToken cancellationToken)
     {
         var sources = new Dictionary<GitFileChange, Source>(ReferenceEqualityComparer.Instance);
@@ -142,17 +142,19 @@ internal sealed class RenameDetector(GitRepository repository, RenameSettings se
 
         var sources = _sources.Where(s => settings.FindsCopies || !s.IsUsed).ToList();
         var destinations = _destinations.Where(d => d.Source is null).ToList();
-        IsLimited = settings.Limit > 0 && (long)sources.Count * destinations.Count > (long)settings.Limit * settings.Limit;
-        if (sources.Count == 0 || destinations.Count == 0 || IsLimited)
+        if (settings.Limit > 0 && (long)sources.Count * destinations.Count > (long)settings.Limit * settings.Limit)
         {
+            IsLimited = true;
             return;
         }
 
-        // The sort is stable: between equal candidates, the order of the files decides.
-        var candidates = FindCandidates(sources, destinations, cancellationToken)
-            .SelectMany((c, i) => c.Items.Select(item => (Destination: destinations[i], Candidate: item)))
-            .Where(c => c.Candidate.Score >= _minimumScore)
-            .OrderByDescending(c => c.Candidate.Score).ThenByDescending(c => c.Candidate.HasSameName)
+        // The most similar files first. Between equal pairs, those that have the same name, then the order of the new files decide.
+        var pairs = FindBestSources(sources, destinations, cancellationToken)
+            .SelectMany((best, i) => best.Items.Select(item => (Index: i, Item: item)))
+            .Where(p => p.Item.Score >= _minimumScore)
+            .OrderByDescending(p => p.Item.Score).ThenByDescending(p => p.Item.HasSameName)
+            .ThenBy(p => p.Index).ThenBy(p => p.Item.Place)
+            .Select(p => (Destination: destinations[p.Index], p.Item))
             .ToList();
         Match(canCopy: false);
         if (settings.FindsCopies)
@@ -162,11 +164,11 @@ internal sealed class RenameDetector(GitRepository repository, RenameSettings se
 
         void Match(bool canCopy)
         {
-            foreach (var (destination, candidate) in candidates)
+            foreach (var (destination, item) in pairs)
             {
-                if (destination.Source is null && (canCopy || !candidate.Source.IsUsed))
+                if (destination.Source is null && (canCopy || !item.Source.IsUsed))
                 {
-                    destination.SetSource(candidate.Source, candidate.Score);
+                    destination.SetSource(item.Source, item.Score);
                 }
             }
         }
@@ -189,10 +191,10 @@ internal sealed class RenameDetector(GitRepository repository, RenameSettings se
             }
 
             var source = group.Single();
-            if (IsRegular(source.File) && IsRegular(destination.File))
+            if (CanCompare(source, destination, minimumScore))
             {
                 var score = ContentFingerprint.Compare(
-                    Read(source.File, cancellationToken), Read(destination.File, cancellationToken), minimumScore);
+                    Read(source, cancellationToken), Read(destination, cancellationToken), minimumScore);
                 if (score >= minimumScore)
                 {
                     destination.SetSource(source, score);
@@ -202,28 +204,38 @@ internal sealed class RenameDetector(GitRepository repository, RenameSettings se
     }
 
     /// <summary>Compares each destination with each source, and keeps the best sources of each one.</summary>
-    private RenameCandidates[] FindCandidates(List<Source> sources, List<Destination> destinations, CancellationToken cancellationToken)
+    private BestSources[] FindBestSources(List<Source> sources, List<Destination> destinations, CancellationToken cancellationToken)
     {
-        var results = destinations.Select(_ => new RenameCandidates()).ToArray();
+        var results = destinations.Select(_ => new BestSources()).ToArray();
         for (var start = 0; start < sources.Count;)
         {
+            // Files that cannot be similar to any other are not read.
             var held = new List<ContentFingerprint?>();
             for (var length = 0L; start + held.Count < sources.Count && length < maxHeldLength;)
             {
-                var fingerprint = ReadRegular(sources[start + held.Count].File, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                var source = sources[start + held.Count];
+                var fingerprint = destinations.Exists(d => CanCompare(source, d, _minimumScore)) ? Read(source, cancellationToken) : null;
                 length += fingerprint?.Size ?? 0;
                 held.Add(fingerprint);
             }
 
             for (var i = 0; i < destinations.Count; i++)
             {
-                var content = ReadRegular(destinations[i].File, cancellationToken);
+                var destination = destinations[i];
+                ContentFingerprint? content = null;
                 for (var j = 0; j < held.Count; j++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var source = sources[start + j];
-                    var score = content is not null && held[j] is { } other ? ContentFingerprint.Compare(other, content, _minimumScore) : 0;
-                    results[i].Add(new RenameCandidate(source, score, source.Name == destinations[i].Name));
+                    var score = 0;
+                    if (held[j] is { } other && CanCompare(source, destination, _minimumScore))
+                    {
+                        content ??= Read(destination, cancellationToken);
+                        score = ContentFingerprint.Compare(other, content, _minimumScore);
+                    }
+
+                    results[i].Add(source, score, source.Name == destination.Name);
                 }
             }
 
@@ -233,24 +245,45 @@ internal sealed class RenameDetector(GitRepository repository, RenameSettings se
         return results;
     }
 
-    /// <summary>Reads a file, or returns null for a link or a submodule: these can only be renamed without any other change.</summary>
-    private ContentFingerprint? ReadRegular(GitFileVersion file, CancellationToken cancellationToken) =>
-        IsRegular(file) ? Read(file, cancellationToken) : null;
+    /// <summary>
+    /// Whether two files can be similar enough, from what is known without reading them. Links and submodules can only be renamed without
+    /// any other change.
+    /// </summary>
+    private bool CanCompare(ComparedFile left, ComparedFile right, int minimumScore)
+    {
+        if (!IsRegular(left.File) || !IsRegular(right.File)
+            || !ContentFingerprint.CanReach(GetLength(left), GetLength(right), minimumScore))
+        {
+            return false;
+        }
 
-    private ContentFingerprint Read(GitFileVersion file, CancellationToken cancellationToken) =>
-        ContentFingerprint.Create(repository.ReadBlob(file.Id, cancellationToken).Content.Span);
+        var isTooLarge = Math.Max(GetLength(left), GetLength(right)) > ContentFingerprint.MaxContentLength;
+        IsLimited |= isTooLarge;
+        return !isTooLarge;
+    }
+
+    private long GetLength(ComparedFile file) => file.Length ??= repository.ReadLength(file.File.Id);
+
+    private ContentFingerprint Read(ComparedFile file, CancellationToken cancellationToken) =>
+        ContentFingerprint.Create(repository.ReadBlob(file.File.Id, cancellationToken).Content.Span, cancellationToken);
 
     private static bool IsRegular(GitFileVersion file) => file.Mode is GitFileMode.File or GitFileMode.Executable;
 
-    /// <summary>A file that may have been renamed or copied.</summary>
-    /// <param name="file">The file.</param>
-    /// <param name="isKept">Whether something still exists at its path.</param>
-    internal sealed class Source(GitFileVersion file, bool isKept)
+    internal abstract class ComparedFile(GitFileVersion file)
     {
         public GitFileVersion File { get; } = file;
 
         public GitPath Name { get; } = file.Path.GetName();
 
+        /// <summary>The announced size, once it is known.</summary>
+        public long? Length { get; set; }
+    }
+
+    /// <summary>A file that may have been renamed or copied.</summary>
+    /// <param name="file">The file.</param>
+    /// <param name="isKept">Whether something still exists at its path.</param>
+    internal sealed class Source(GitFileVersion file, bool isKept) : ComparedFile(file)
+    {
         /// <summary>The number of files that come from it, including itself if it is kept.</summary>
         public int RemainingUses { get; set; } = isKept ? 1 : 0;
 
@@ -258,12 +291,8 @@ internal sealed class RenameDetector(GitRepository repository, RenameSettings se
     }
 
     /// <summary>A new file, which may come from another one.</summary>
-    private sealed class Destination(GitFileVersion file)
+    private sealed class Destination(GitFileVersion file) : ComparedFile(file)
     {
-        public GitFileVersion File { get; } = file;
-
-        public GitPath Name { get; } = file.Path.GetName();
-
         public Source? Source { get; private set; }
 
         public int Score { get; private set; }
