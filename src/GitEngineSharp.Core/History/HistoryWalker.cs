@@ -98,8 +98,8 @@ internal sealed class HistoryWalker
                 Enqueue(node);
             }
 
-            // What is still to be listed could be in the missing history of what is excluded.
-            isUncertain |= item.Node.IsTruncated && _pending > 0;
+            // What is still to be listed, or what was just found with the same date, could be in the missing history of what is excluded.
+            isUncertain |= item.Node.IsTruncated && (_pending > 0 || item.Node.Date >= oldest);
         }
 
         selected.RemoveAll(IsExcluded);

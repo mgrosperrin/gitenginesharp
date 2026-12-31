@@ -127,6 +127,19 @@ public class GitHistoryTests
     }
 
     [Fact]
+    public async Task Missing_history_of_an_excluded_commit_as_old_as_a_listed_one_is_reported()
+    {
+        // 1 - 2 - 3, and 1 - 4 - 5 - 6, which is excluded. 1 is reached before 4, whose parent is missing: 1 should be excluded too.
+        using var sample = await HistorySample.CreateAsync((600, []), (900, [1]), (1500, [2]), (600, [1]), (700, [4]), (900, [5]));
+        var ids = sample.Ids;
+        using var repository = await sample.ReadTruncatedAsync(ids, new HashSet<ObjectId> { ids[3] });
+
+        var range = new GitHistoryOptions { Excluded = [ids[5]] };
+        Assert.Equal([ids[2], ids[1]], sample.Repository.GetHistory(ids[2], range, Cancellation).Select(c => c.Id));
+        Assert.Throws<GitTruncatedHistoryException>(() => repository.GetHistory(ids[2], range, Cancellation).ToList());
+    }
+
+    [Fact]
     public async Task Excluded_commit_with_a_missing_history_is_reported()
     {
         // The missing history of 4 contains 2, which is thus excluded for Git: 1 - 2 - 3 - 4, and 2 - 5.
