@@ -58,11 +58,11 @@ if (remote.IsFetchSupported)          // false if the origin uses SSH
 **3. An option for optional features.** It is chosen when the entry point is created: opening, creating or cloning a repository, or creating an in-memory remote client.
 
 ```csharp
-using var repository = await GitRepository.OpenAsync(path, new GitRepositoryOptions
+using var repository = GitRepository.Open(path, new GitRepositoryOptions
 {
     Lfs = GitUnsupportedFeatureBehavior.Ignore,    // Error by default
     Hooks = GitUnsupportedFeatureBehavior.Ignore,
-}, ct);
+});
 ```
 
 A feature is optional if the operation still makes sense without it. In "ignore" mode, the library acts as if the feature were not configured.
@@ -77,7 +77,7 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 | Active hook that the operation should trigger | Commit, merge, rebase, checkout, push | **Yes** | Hook not run |
 | External diff or merge driver | Diff, merge, rebase | **Yes** | Built-in engine used |
 | Signature required but no signing function supplied | Commit, tag, rebase | **Yes** | Object created without a signature |
-| Replacement references (`refs/replace`) | History reading | **Yes** | Original objects used |
+| Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading | **Yes** | Original objects used |
 | Partial clone, sparse checkout, split or sparse index | Those whose result depends on it | No | |
 | Unsupported rebase instruction, such as `exec` | Resuming the rebase | No | |
 | Unknown extension or format version | Opening the repository | No | |
