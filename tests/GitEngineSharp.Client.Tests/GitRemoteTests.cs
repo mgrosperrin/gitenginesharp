@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Runtime.CompilerServices;
 using System.Text;
 using GitEngineSharp.Client.Tests.Http;
 using GitEngineSharp.Protocol;
@@ -133,9 +132,8 @@ public class GitRemoteTests
     [Fact]
     public async Task Readme_example_works()
     {
-        var folder = Path.GetDirectoryName(GetThisFile())!;
-        var source = (await File.ReadAllTextAsync(Path.Combine(folder, "ReadmeExample.cs"), Cancellation)).ReplaceLineEndings("\n");
-        var readme = (await File.ReadAllTextAsync(Path.Combine(folder, "../../README.md"), Cancellation)).ReplaceLineEndings("\n");
+        var source = ReadResource("ReadmeExample.cs");
+        var readme = ReadResource("README.md");
         Assert.Contains($"using GitEngineSharp;\n\n{GetRegion(source, "connect")}\n{GetRegion(source, "push")}\n```", readme, StringComparison.Ordinal);
         using (var example = ReadmeExample.Connect("token"))
         {
@@ -432,5 +430,9 @@ public class GitRemoteTests
         return string.Join('\n', lines.Select(l => l.Length > 8 ? l[8..] : "")).TrimEnd();
     }
 
-    private static string GetThisFile([CallerFilePath] string path = "") => path;
+    private static string ReadResource(string name)
+    {
+        using var reader = new StreamReader(typeof(GitRemoteTests).Assembly.GetManifestResourceStream(name)!);
+        return reader.ReadToEnd().ReplaceLineEndings("\n");
+    }
 }
