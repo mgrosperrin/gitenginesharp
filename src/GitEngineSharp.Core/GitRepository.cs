@@ -239,7 +239,10 @@ public sealed class GitRepository : IDisposable
         }
 
         var target = Objects.Peel(given, cancellationToken);
-        return Objects.FindType(target) == GitObjectType.Commit ? ReadCommit(target, cancellationToken).TreeId : target;
+        var tree = Objects.FindType(target) == GitObjectType.Commit ? ReadCommit(target, cancellationToken).TreeId : target;
+
+        // It is read even if the two trees are the same, so that an invalid ID is always an error.
+        return ReadTree(tree, cancellationToken).Id;
     }
 
     private ReadOnlyMemory<byte> Read(ObjectId id, GitObjectType type, CancellationToken cancellationToken)

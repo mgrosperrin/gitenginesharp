@@ -18,6 +18,7 @@ internal sealed class PathSelection
     /// <exception cref="ArgumentException">A path is invalid.</exception>
     public static PathSelection Create(IReadOnlyCollection<GitPath> paths)
     {
+        ArgumentNullException.ThrowIfNull(paths);
         if (paths.Count == 0)
         {
             return All;

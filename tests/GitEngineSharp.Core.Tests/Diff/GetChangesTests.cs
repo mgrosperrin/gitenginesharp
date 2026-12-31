@@ -152,6 +152,9 @@ public sealed class GetChangesTests
         Assert.Throws<GitException>(() => sample.Repository.GetChanges(null, wrong, cancellationToken: Cancellation));
         Assert.Throws<GitObjectNotFoundException>(() => sample.Repository.GetChanges(missing, null, cancellationToken: Cancellation));
         Assert.Throws<GitObjectNotFoundException>(() => sample.Repository.GetChanges(null, incomplete, cancellationToken: Cancellation));
+        Assert.Throws<GitException>(() => sample.Repository.GetChanges(blob, blob, cancellationToken: Cancellation));
+        Assert.Throws<GitObjectNotFoundException>(() => sample.Repository.GetChanges(missing, missing, cancellationToken: Cancellation));
+        Assert.Throws<ArgumentNullException>(() => sample.Repository.GetChanges(null, null, new GitDiffOptions { Paths = null! }, Cancellation));
         foreach (var path in new[] { "", "/", "/a", "a//b", "../a", "a/." })
         {
             Assert.Throws<ArgumentException>(() => sample.Repository.GetChanges(null, null, new GitDiffOptions { Paths = [path] }, Cancellation));
