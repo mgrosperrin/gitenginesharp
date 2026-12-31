@@ -62,5 +62,14 @@ internal static class ReadmeExample
         }
 
         // </edit>
+        // <compare>
+        await remote.FetchAsync(repository, new GitFetchOptions { Branches = ["main"], Depth = 1 }, cancellationToken);
+        var newest = repository.FindReference("refs/remotes/origin/main")!.TargetId;
+        foreach (var file in repository.GetChanges(latest.Id, newest, cancellationToken: cancellationToken))
+        {
+            Console.WriteLine($"{file.Kind} {file.Path}");
+        }
+
+        // </compare>
     }
 }

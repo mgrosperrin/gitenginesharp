@@ -1,3 +1,4 @@
+using GitEngineSharp.Diff;
 using GitEngineSharp.History;
 using GitEngineSharp.References;
 using GitEngineSharp.Repositories;
@@ -202,11 +203,46 @@ public sealed class GitRepository : IDisposable
             this, graph, graph.Resolve(commitId, cancellationToken), options ?? new GitNearestTagOptions(), cancellationToken);
     }
 
+    /// <summary>Lists the files that differ between two versions, like "git diff".</summary>
+    /// <param name="oldId">A commit, an annotated tag or a tree, or null for an empty directory.</param>
+    /// <param name="newId">Another one.</param>
+    /// <param name="options">Which changes to list, or null for all of them.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The changes, in the order of the paths. Directories are not listed, only the files that they contain.</returns>
+    /// <remarks>Only directories that differ are read, and never the content of a submodule.</remarks>
+    /// <exception cref="ArgumentException">A path is invalid.</exception>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitException">
+    /// An ID designates a file, an object is corrupted, or there are millions of changes, which a small hostile repository can describe.
+    /// </exception>
+    public IReadOnlyList<GitFileChange> GetChanges(
+        ObjectId? oldId, ObjectId? newId, GitDiffOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        options ??= new GitDiffOptions();
+        var paths = PathSelection.Create(options.Paths);
+        return new TreeComparer(this).Compare(
+            FindTree(oldId, cancellationToken), FindTree(newId, cancellationToken), paths, cancellationToken);
+    }
+
     /// <summary>Releases the memory. The repository must no longer be used.</summary>
     public void Dispose()
     {
         Objects.Dispose();
         ChangeLock.Dispose();
+    }
+
+    private ObjectId? FindTree(ObjectId? id, CancellationToken cancellationToken)
+    {
+        if (id is not { } given)
+        {
+            return null;
+        }
+
+        var target = Objects.Peel(given, cancellationToken);
+        var tree = Objects.FindType(target) == GitObjectType.Commit ? ReadCommit(target, cancellationToken).TreeId : target;
+
+        // It is read even if the two trees are the same, so that an invalid ID is always an error.
+        return ReadTree(tree, cancellationToken).Id;
     }
 
     private ReadOnlyMemory<byte> Read(ObjectId id, GitObjectType type, CancellationToken cancellationToken)

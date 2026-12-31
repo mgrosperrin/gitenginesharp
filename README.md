@@ -25,6 +25,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Some files of a commit changed or removed, and only what is new sent | Available |
 | Clone and fetch in memory over HTTPS: chosen branches, tags, limited depth | Available |
 | Configuration of Git read and changed like `git config`: levels, includes, conditions, comments kept. Outside a repository for now | Available |
+| Files that differ between two commits, tags or directories, as `git diff --raw` lists them, with a choice of paths | Available |
 | Comparison of two contents line by line, written as hunks that `git apply` accepts. The whitespace options of Git are available; as with Git, a patch made with them may not apply | Available |
 | Three-way merge of a content: conflicts as ranges of lines, markers in the styles `merge`, `diff3` and `zdiff3`, resolution with `ours`, `theirs`, `union` or your own choice | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
@@ -86,6 +87,17 @@ if (!newTree.IsUnchanged)
     var change = GitCommit.Create(newTree.Id, [branch.CommitId.Value], ada, ada, "Version 2.0.0");
     var published = await remote.PushAsync(change, newTree, branch, cancellationToken);
     Console.WriteLine(published.Status);
+}
+```
+
+This retrieves the new version, and lists the files that differ from the previous one:
+
+```csharp
+await remote.FetchAsync(repository, new GitFetchOptions { Branches = ["main"], Depth = 1 }, cancellationToken);
+var newest = repository.FindReference("refs/remotes/origin/main")!.TargetId;
+foreach (var file in repository.GetChanges(latest.Id, newest, cancellationToken: cancellationToken))
+{
+    Console.WriteLine($"{file.Kind} {file.Path}");
 }
 ```
 
