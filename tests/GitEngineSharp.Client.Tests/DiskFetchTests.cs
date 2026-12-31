@@ -184,11 +184,154 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
             using var repository = ours.Open();
             await server.Remote.FetchAsync(
                 repository, new GitFetchOptions { RemoteName = "origin", Depth = depth, Tags = depth is null ? GitTagFetchMode.All : null }, Cancellation);
+            Assert.Equal("refs/remotes/origin/main", repository.FindReference("refs/remotes/origin/HEAD")!.SymbolicTarget.ToString());
+            AddRemoteHead(server.Repository, theirs);
             Assert.Equal(theirs.GetState($"file://{server.Repository.Path}"), ours.GetState(server.Url), ignoreLineEndingDifferences: true);
             ours.AssertClean();
         }
 
         Assert.False(File.Exists(Path.Join(ours.GitDirectory, "shallow")));
+    }
+
+    /// <summary>
+    /// Setting, options and local value, then the expected value. The value of a mirror is its own "HEAD". Compared with a recent Git, except
+    /// for "fetch.followRemoteHEAD", that few versions know.
+    /// </summary>
+    [Theory]
+    [InlineData("", "", "", "main")]
+    [InlineData("", "", "other", "other")]
+    [InlineData("", "", "missing", "missing")]
+    [InlineData("", "", "detached", "detached")]
+    [InlineData("", "branch", "", "")]
+    [InlineData("", "norules", "", "")]
+    [InlineData("", "untracked", "", "")]
+    [InlineData("remote.origin.followRemoteHEAD=never", "", "", "")]
+    [InlineData("remote.origin.followRemoteHEAD=warn", "", "", "main")]
+    [InlineData("remote.origin.followRemoteHEAD=warn", "", "main", "main")]
+    [InlineData("remote.origin.followRemoteHEAD=warn", "", "other", "other", true)]
+    [InlineData("remote.origin.followRemoteHEAD=warn-if-not-main", "", "other", "other")]
+    [InlineData("remote.origin.followRemoteHEAD=warn-if-not-other", "", "other", "other", true)]
+    [InlineData("remote.origin.followRemoteHEAD=always", "", "other", "main")]
+    [InlineData("remote.origin.followRemoteHEAD=always", "", "detached", "main")]
+    [InlineData("fetch.followRemoteHEAD=never", "", "", "")]
+    [InlineData("fetch.followRemoteHEAD=always", "", "other", "main")]
+    [InlineData("fetch.followRemoteHEAD=warn", "", "other", "other", true)]
+    [InlineData("fetch.followRemoteHEAD=never|remote.origin.followRemoteHEAD=create", "", "", "main")]
+    [InlineData("", "mirror", "other", "main")]
+    [InlineData("remote.origin.followRemoteHEAD=never", "mirror", "other", "other")]
+    public async Task Current_branch_of_the_server_is_remembered_like_Git(
+        string settings, string option, string local, string expected, bool isWarned = false)
+    {
+        var server = situation.Server;
+        var name = Guid.NewGuid().ToString("N")[..8];
+        var (theirs, ours) = (situation.Origin.Copy($"{name}-theirs"), situation.Origin.Copy($"{name}-ours"));
+        var isMirror = option == "mirror";
+        var (head, prefix) = isMirror ? ("HEAD", "refs/heads/") : ("refs/remotes/origin/HEAD", "refs/remotes/origin/");
+        foreach (var repository in new[] { theirs, ours })
+        {
+            repository.Git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+
+            // Some versions of Git do nothing more after a conflict with another reference.
+            repository.Git("update-ref", "-d", "refs/remotes/origin/gone");
+            repository.Git("update-ref", "-d", "refs/heads/gone");
+            foreach (var setting in settings.Split('|', StringSplitOptions.RemoveEmptyEntries))
+            {
+                repository.Git(["config", .. setting.Split('=')]);
+            }
+
+            if (isMirror)
+            {
+                repository.Git("config", "core.bare", "true");
+                repository.Git("config", "remote.origin.mirror", "true");
+                repository.Git("config", "remote.origin.fetch", "+refs/heads/*:refs/heads/*");
+            }
+            else if (option == "norules")
+            {
+                repository.Git("config", "--unset-all", "remote.origin.fetch");
+            }
+            else if (option == "untracked")
+            {
+                repository.Git("config", "remote.origin.fetch", "+refs/heads/*:refs/elsewhere/*");
+                repository.Git("update-ref", "-d", "refs/remotes/origin/main");
+            }
+
+            if (local == "detached")
+            {
+                repository.Git("update-ref", "--no-deref", head, "refs/remotes/origin/main");
+            }
+            else if (local.Length > 0)
+            {
+                repository.Git("symbolic-ref", head, prefix + local);
+            }
+        }
+
+        ours.Git("config", "remote.origin.url", server.Url);
+        string[] branches = option == "branch" ? ["main"] : [];
+        using (var repository = ours.Open())
+        {
+            var before = repository.FindReference(head)?.TargetId;
+            var result = await server.Remote.FetchAsync(
+                repository, new GitFetchOptions { RemoteName = "origin", Branches = branches.Length == 0 ? null : branches }, Cancellation);
+            var update = result.Updates.SingleOrDefault(u => u.Name == head);
+            Assert.Equal(
+                isWarned ? GitReferenceUpdateStatus.Rejected
+                    : local == expected ? null
+                    : local.Length == 0 ? GitReferenceUpdateStatus.Created
+                    : GitReferenceUpdateStatus.Updated,
+                update?.Status);
+            Assert.Equal(isWarned, update?.Reason?.Contains("'refs/heads/main'", StringComparison.Ordinal) == true);
+            if (expected == "detached")
+            {
+                Assert.Equal(before, repository.FindReference(head)!.TargetId);
+            }
+            else
+            {
+                Assert.Equal(expected.Length == 0 ? null : prefix + expected, ReadTarget(ours));
+            }
+        }
+
+        server.Repository.Environment["GIT_REFLOG_ACTION"] = "fetch origin";
+        theirs.Git(["fetch", "origin", .. branches]);
+        if (CreatesRemoteHead(server.Repository) && !settings.Contains("fetch.", StringComparison.Ordinal) && local != "missing")
+        {
+            Assert.Equal(ReadTarget(theirs), ReadTarget(ours));
+            Assert.Equal(ReadLog(theirs), ReadLog(ours));
+        }
+
+        string? ReadTarget(LocalRepository repository) =>
+            repository.Read(head) is { } content && content.StartsWith("ref: ", StringComparison.Ordinal) ? content[5..].TrimEnd() : null;
+
+        // The dates differ.
+        string[] ReadLog(LocalRepository repository) =>
+            [.. (repository.Read("logs/" + head) ?? "").Split('\n').Select(l => l[..Math.Min(l.Length, l.IndexOf('>', StringComparison.Ordinal) + 1)] + l[(l.LastIndexOf('\t') + 1)..])];
+    }
+
+    [Fact]
+    public async Task Problem_with_the_current_branch_of_the_server_is_reported()
+    {
+        var server = situation.Server;
+        var local = situation.Origin.Copy("remote-head");
+        local.Git("config", "remote.origin.url", server.Url);
+        local.Git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+        var path = Path.Join(Directory.CreateDirectory(Path.Join(local.GitDirectory, "refs", "remotes", "origin")).FullName, "HEAD.lock");
+        await File.WriteAllTextAsync(path, "", Cancellation);
+        using var repository = local.Open();
+        using var remote = GitRemote.Open(repository, httpOptions: server.HttpOptions);
+        var result = await remote.FetchAsync(repository, null, Cancellation);
+        Assert.Equal(server.Resolve("main"), repository.FindReference("refs/remotes/origin/main")!.TargetId);
+        var update = Assert.Single(result.Updates, u => u.Name == "refs/remotes/origin/HEAD");
+        Assert.Equal(GitReferenceUpdateStatus.Rejected, update.Status);
+        Assert.Contains("lock", update.Reason, StringComparison.Ordinal);
+        File.Delete(path);
+
+        foreach (var (key, value) in new[] { ("fetch.followRemoteHEAD", "warn-if-not-main"), ("remote.origin.followRemoteHEAD", "Always") })
+        {
+            local.Git("config", key, value);
+            repository.Configuration!.Reload();
+            Assert.False(remote.IsFetchSupported);
+            var error = await Assert.ThrowsAsync<GitInvalidDataException>(() => remote.FetchAsync(repository, null, Cancellation));
+            Assert.Contains(key, error.Message, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]
@@ -290,6 +433,19 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
         }
 
         local.AssertClean();
+    }
+
+    /// <summary>Whether this version of Git creates "refs/remotes/origin/HEAD" during a fetch.</summary>
+    private static bool CreatesRemoteHead(TestRepository git) =>
+        Version.Parse(string.Join('.', git.Git("version").Split(' ')[2].Split('.').Take(2))) >= new Version(2, 48);
+
+    /// <summary>Creates the reference if this version of Git did not do it.</summary>
+    private static void AddRemoteHead(TestRepository git, LocalRepository local)
+    {
+        if (git.TryRun("-C", local.FullPath, "symbolic-ref", "-q", "refs/remotes/origin/HEAD").ExitCode != 0)
+        {
+            local.Git("symbolic-ref", "-m", "fetch", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+        }
     }
 
     /// <summary>A clone, whose server was then changed in all possible ways. The tests only use copies of the clone.</summary>

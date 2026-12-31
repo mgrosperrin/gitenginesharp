@@ -517,6 +517,11 @@ public sealed class GitRemote : IDisposable
     /// <see cref="GitFetchOptions.RemoteName"/>. Otherwise, this does the same as "git fetch" with a URL, even if a server of the configuration
     /// has it: what was read is only written in "FETCH_HEAD", by default the current branch of the server, and tags are only stored if
     /// <see cref="GitFetchOptions.Tags"/> asks for all of them.
+    /// <para>
+    /// As recent versions of Git, a fetch into a repository on the disk without <see cref="GitFetchOptions.Branches"/> creates
+    /// "refs/remotes/origin/HEAD" if it is missing. "remote.origin.followRemoteHEAD" and "fetch.followRemoteHEAD" can ask for something else.
+    /// Their warning is a <see cref="GitReferenceUpdateStatus.Rejected"/> update of this reference.
+    /// </para>
     /// </remarks>
     /// <param name="repository">The repository. If the method fails, its references are unchanged.</param>
     /// <param name="options">What to retrieve, or null for all the branches, with their tags.</param>

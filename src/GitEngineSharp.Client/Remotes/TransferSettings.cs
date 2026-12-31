@@ -1,5 +1,6 @@
 using GitEngineSharp.Configuration;
 using GitEngineSharp.Features;
+using GitEngineSharp.Fetching;
 using GitEngineSharp.Repositories;
 
 namespace GitEngineSharp.Remotes;
@@ -31,6 +32,8 @@ internal static class TransferSettings
             RequireIfSet(configuration, $"remote.{remoteName}.partialclonefilter", GitFeature.PartialClone, support);
             RequireIfSet(configuration, $"remote.{remoteName}.serveroption", GitFeature.TransferSetting, support);
             RequireIfSet(configuration, $"remote.{remoteName}.vcs", GitFeature.RemoteHelper, support);
+            // Fails if the setting is invalid, as the fetch.
+            _ = RemoteHead.Read(configuration, remoteName);
             foreach (var rule in configuration.GetAll($"remote.{remoteName}.fetch").Where(e => Refspec.DesignatesObject(e.Value ?? "")))
             {
                 support.Require(

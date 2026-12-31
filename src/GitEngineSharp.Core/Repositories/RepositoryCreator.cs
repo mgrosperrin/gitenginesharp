@@ -71,8 +71,7 @@ internal static class RepositoryCreator
             WriteFile(Path.Join(temporary, "HEAD"), $"ref: {head}\n", permissions);
             if (exists)
             {
-                MoveContent(temporary, gitDirectory);
-                permissions?.Apply(gitDirectory);
+                MoveContent(temporary, gitDirectory, () => permissions?.Apply(gitDirectory));
             }
             else
             {
@@ -88,8 +87,11 @@ internal static class RepositoryCreator
         }
     }
 
-    /// <summary>Fills a directory that was empty. If it no longer is, it is left as it is.</summary>
-    private static void MoveContent(string source, string target)
+    /// <summary>Fills a directory that was empty. If it no longer is, or if something fails, it is left as it is.</summary>
+    /// <param name="source">The directory whose content is moved.</param>
+    /// <param name="target">The directory to fill.</param>
+    /// <param name="complete">The last step.</param>
+    internal static void MoveContent(string source, string target, Action complete)
     {
         // First a directory with a content, that the system never replaces. Last, the file without which this is not a repository.
         var names = Directory.EnumerateFileSystemEntries(source).Select(e => Path.GetFileName(e)!)
@@ -106,6 +108,8 @@ internal static class RepositoryCreator
                     throw new GitException($"The directory '{target}' is not empty.");
                 }
             }
+
+            complete();
         }
         catch
         {

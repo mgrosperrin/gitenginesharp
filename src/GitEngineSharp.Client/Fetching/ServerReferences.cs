@@ -35,6 +35,20 @@ internal sealed class ServerReferences
 
     public RemoteReference? Find(GitPath name) => _byName.GetValueOrDefault(name) is { Id: not null } reference ? reference : null;
 
+    /// <summary>
+    /// Finds the current branch, or returns null if it does not exist or if several branches could be it. An old server only gives its commit.
+    /// </summary>
+    public RemoteReference? FindCurrentBranch()
+    {
+        var isBranch = (RemoteReference r) => r.Name.Bytes.StartsWith("refs/heads/"u8);
+        if (Head?.SymbolicTarget is { } target)
+        {
+            return Find(target) is { } branch && isBranch(branch) ? branch : null;
+        }
+
+        return All.Where(r => isBranch(r) && r.Id == Head?.Id).Take(2).ToList() is [var only] ? only : null;
+    }
+
     /// <summary>Finds what a name designates, even if it is incomplete.</summary>
     public RemoteReference? FindShort(GitPath name) => Refspec.GetFullNames(name).Select(Find).FirstOrDefault(r => r is not null);
 

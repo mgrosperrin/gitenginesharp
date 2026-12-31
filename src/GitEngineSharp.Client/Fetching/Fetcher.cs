@@ -69,6 +69,9 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Fe
         using var addition = await objects.AddToRepositoryAsync(keepsPacks: false, CancellationToken.None).ConfigureAwait(false);
         changes.Apply(addition.ApplyShallow);
         fetchHead?.Commit();
-        return new GitFetchResult(changes.Results, receiver.ReceivedCount, session.Messages.GetLines());
+        IReadOnlyList<GitReferenceUpdate> results = settings.RemoteHead?.Update(repository.References, server) is { } head
+            ? [.. changes.Results.Append(head).OrderBy(r => r.Name)]
+            : changes.Results;
+        return new GitFetchResult(results, receiver.ReceivedCount, session.Messages.GetLines());
     }
 }

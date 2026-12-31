@@ -22,6 +22,21 @@ public sealed class GitRepositoryTests : IDisposable
 
     private string GitDirectory => Path.Join(_git.Path, ".git");
 
+    [Fact]
+    public void Directory_stays_empty_if_the_last_step_of_the_creation_fails()
+    {
+        using var git = new TestRepository();
+        var target = Directory.CreateDirectory(Path.Join(git.Root, "target")).FullName;
+        var source = Directory.CreateDirectory(Path.Join(target, "source")).FullName;
+        Directory.CreateDirectory(Path.Join(source, "objects", "pack"));
+        File.WriteAllText(Path.Join(source, "HEAD"), "");
+
+        Assert.Throws<UnauthorizedAccessException>(
+            () => RepositoryCreator.MoveContent(source, target, () => throw new UnauthorizedAccessException()));
+        Assert.Equal([source], Directory.GetFileSystemEntries(target));
+        Assert.Equal(2, Directory.GetFileSystemEntries(source).Length);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]

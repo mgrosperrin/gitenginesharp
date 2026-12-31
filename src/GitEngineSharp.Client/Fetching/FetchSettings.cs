@@ -46,6 +46,9 @@ internal sealed class FetchSettings
 
     public bool Prune { get; private init; }
 
+    /// <summary>How to remember the current branch of the server, or null not to change anything.</summary>
+    public RemoteHead? RemoteHead { get; private init; }
+
     public int? Depth { get; }
 
     public long MaxPackLength { get; }
@@ -119,6 +122,13 @@ internal sealed class FetchSettings
             rules.Add(Refspec.Parse($"+refs/heads/*:refs/remotes/{name}/*"));
         }
 
+        // As Git, only if the rules of the configuration are used.
+        var remoteHead = RemoteHead.Read(configuration, name);
+        if (rules.Count == 0 || options.Branches is not null)
+        {
+            remoteHead = null;
+        }
+
         var prunesTags = configuration.GetBoolean($"remote.{name}.prunetags") ?? configuration.GetBoolean("fetch.prunetags") ?? false;
         if (prune && prunesTags && options.Branches is null && options.Tags is null)
         {
@@ -130,6 +140,7 @@ internal sealed class FetchSettings
             Rules = rules,
             Tags = tags,
             Prune = prune,
+            RemoteHead = remoteHead,
             MergedNames = mergedNames.Count == 0 ? null : mergedNames,
             IsMergedServer = mergedServer == name,
         };
