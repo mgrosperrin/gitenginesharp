@@ -50,11 +50,12 @@ internal sealed class StatusReader(DiskRepository repository, IObjectStore objec
         CheckSparse(index);
 
         var head = references.Find("HEAD") ?? throw new GitException("The repository has no HEAD.");
-        var differences = CompareHead(head.TargetId, index, cancellationToken);
+        var headTreeId = head.TargetId is { } id ? new CommitGraph(objects).Get(id, cancellationToken).TreeId : default(ObjectId?);
+        var differences = IndexTreeComparer.Compare(headTreeId, index, ReadTree, cancellationToken);
         FileChange[] changes = [];
         var untracked = new UntrackedFiles([], []);
         RunInParallel(() => Parallel.Invoke(
-            () => changes = CompareFiles(index, cancellationToken),
+            () => changes = CompareFiles(index, headTreeId, cancellationToken),
             () => untracked = WorkingTreeWalker.Walk(repository, index, untrackedMode, options.IgnoredFiles, cancellationToken)));
         var status = new GitStatus
         {
@@ -264,15 +265,15 @@ internal sealed class StatusReader(DiskRepository repository, IObjectStore objec
             };
     }
 
-    private List<IndexTreeDifference> CompareHead(ObjectId? commitId, StagingIndex index, CancellationToken cancellationToken)
-    {
-        ObjectId? treeId = commitId is { } id ? new CommitGraph(objects).Get(id, cancellationToken).TreeId : null;
-        return IndexTreeComparer.Compare(treeId, index, ReadTree, cancellationToken);
-    }
-
     private GitTree ReadTree(ObjectId id, CancellationToken cancellationToken)
     {
-        var value = objects.Read(id, cancellationToken) ?? throw new GitObjectNotFoundException(id);
+        if (objects.Read(id, cancellationToken) is not { } value)
+        {
+            // Git knows the empty tree even if it is not in the repository.
+            var empty = GitTree.Create([], id.Algorithm);
+            return id == empty.Id ? empty : throw new GitObjectNotFoundException(id);
+        }
+
         var tree = value.Type == GitObjectType.Tree
             ? GitTree.Parse(value.Content, id.Algorithm)
             : throw new GitInvalidDataException($"The object {id} is of type {value.Type}, not {GitObjectType.Tree}.");
@@ -280,10 +281,10 @@ internal sealed class StatusReader(DiskRepository repository, IObjectStore objec
     }
 
     /// <summary>Compares each entry with the file at its path. The result has the same order as the entries.</summary>
-    private FileChange[] CompareFiles(StagingIndex index, CancellationToken cancellationToken)
+    private FileChange[] CompareFiles(StagingIndex index, ObjectId? headTreeId, CancellationToken cancellationToken)
     {
         const int BatchLength = 256;
-        var comparer = new WorkingTreeComparer(repository, objects, index);
+        var comparer = new WorkingTreeComparer(repository, objects, index, () => headTreeId is { } id ? ReadTree(id, cancellationToken) : null);
         var changes = new FileChange[index.Entries.Length];
         Parallel.ForEach(
             Partitioner.Create(0, Math.Max(1, changes.Length), BatchLength),

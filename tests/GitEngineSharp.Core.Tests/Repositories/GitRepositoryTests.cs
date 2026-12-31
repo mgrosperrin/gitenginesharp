@@ -191,6 +191,48 @@ public sealed class GitRepositoryTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Status_is_read()
+    {
+        Commit(1);
+        File.WriteAllText(Path.Join(_git.Path, "new"), "");
+        using (var repository = Open())
+        {
+            Assert.True(repository.IsStatusSupported);
+            var status = repository.GetStatus(cancellationToken: Token);
+            Assert.Equal(("new", GitFileStatus.Untracked), (Assert.Single(status.Entries).Path.ToString(), status.Entries[0].WorkingTreeStatus));
+            Assert.True(repository.GetStatus(new GitStatusOptions { UntrackedFiles = GitUntrackedFilesMode.None }, Token).IsClean);
+        }
+
+        _git.Git("replace", "HEAD", _git.Git("commit-tree", "-m", "other", "HEAD^{tree}"));
+        using (var repository = Open())
+        {
+            Assert.False(repository.IsStatusSupported);
+            Assert.Equal(
+                GitFeature.ReplacementReferences,
+                Assert.Throws<GitFeatureNotSupportedException>(() => repository.GetStatus(cancellationToken: Token)).Feature);
+        }
+
+        using (var repository = Open(new GitRepositoryOptions { ReplacementReferences = GitUnsupportedFeatureBehavior.Ignore }))
+        {
+            Assert.True(repository.IsStatusSupported);
+            Assert.Single(repository.GetStatus(cancellationToken: Token).Entries);
+        }
+    }
+
+    [Fact]
+    public void Status_needs_a_working_directory()
+    {
+        using var memory = new GitRepository(GitHashAlgorithm.Sha1);
+        using var bare = GitRepository.Create(Path.Join(_git.Root, "bare"), new GitRepositoryCreationOptions { IsBare = true }, _environment);
+        foreach (var repository in new[] { memory, bare })
+        {
+            Assert.False(repository.IsStatusSupported);
+            Assert.Contains(
+                "working directory", Assert.Throws<GitException>(() => repository.GetStatus(cancellationToken: Token)).Message, StringComparison.Ordinal);
+        }
+    }
+
     public void Dispose() => _git.Dispose();
 
     private GitRepository Open(GitRepositoryOptions? options = null) => GitRepository.Open(_git.Path, options, _environment);

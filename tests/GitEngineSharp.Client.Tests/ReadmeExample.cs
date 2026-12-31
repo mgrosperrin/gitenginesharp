@@ -95,4 +95,17 @@ internal static class ReadmeExample
 
         // </synchronize>
     }
+
+    public static void ReadStatus(string path, CancellationToken cancellationToken)
+    {
+        // <status>
+        using var repository = GitRepository.Open(path);
+        var status = repository.GetStatus(cancellationToken: cancellationToken);
+        foreach (var entry in status.Entries)
+        {
+            Console.WriteLine($"{entry.IndexStatus} {entry.WorkingTreeStatus} {entry.Path}");
+        }
+
+        // </status>
+    }
 }

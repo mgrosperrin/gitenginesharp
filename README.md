@@ -2,7 +2,7 @@
 
 A Git client library written entirely in .NET 11. No native dependency: it runs wherever .NET runs, without an installed `git` or `ssh`.
 
-> **Status: under construction.** Files can be published to a server over HTTPS, and repositories cloned, fetched and pushed, in memory or on the disk. The working directory is not supported yet: no checkout, no `git add`. The design is in [`docs/plan.md`](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) and progress is tracked in the [1.0.0 milestone](https://github.com/mgrosperrin/gitenginesharp/milestone/1).
+> **Status: under construction.** Files can be published to a server over HTTPS, and repositories cloned, fetched and pushed, in memory or on the disk. The working directory can be compared but not changed yet: no checkout, no `git add`. The design is in [`docs/plan.md`](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) and progress is tracked in the [1.0.0 milestone](https://github.com/mgrosperrin/gitenginesharp/milestone/1).
 
 | Package | Content |
 |---|---|
@@ -29,6 +29,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Repositories on the disk found, opened and created; Git can use them at the same time | Available |
 | Clone to the disk, bare or without files, and fetch into a repository on the disk, over HTTPS | Available |
 | Push of a branch from a repository over HTTPS, with the commits that the server lacks | Available |
+| State of the working directory, like `git status`, without the detection of renamed files | Available |
 | Configuration of Git read and changed like `git config`: levels, includes, conditions, comments kept | Available |
 | Comparison of two contents line by line, written as hunks that `git apply` accepts. The whitespace options of Git are available; as with Git, a patch made with them may not apply | Available |
 | Three-way merge of a content: conflicts as ranges of lines, markers in the styles `merge`, `diff3` and `zdiff3`, resolution with `ours`, `theirs`, `union` or your own choice | Available |
@@ -130,11 +131,25 @@ Console.WriteLine($"{pushed.Status} {pushed.Reason}");
 - `PushAsync` with a repository never replaces the history, unless `GitPushOptions.ReplacedCommitId` names the commit that the branch of the server must have.
 - Settings such as `http.proxy`, `http.extraHeader` or `push.followTags` are not applied: they give an error rather than a different result. Give your own `HttpClient` in `GitHttpOptions` for those of HTTP. Certificates are always verified, even with `http.sslVerify=false`.
 
+This lists what changed in a working directory, like `git status`:
+
+```csharp
+using var repository = GitRepository.Open(path);
+var status = repository.GetStatus(cancellationToken: cancellationToken);
+foreach (var entry in status.Entries)
+{
+    Console.WriteLine($"{entry.IndexStatus} {entry.WorkingTreeStatus} {entry.Path}");
+}
+```
+
+- The files of submodules are not examined yet: a submodule at the expected commit is `NotExamined`, and `IsClean` is then false, unless its `ignore` setting is `dirty` or `all`.
+- A file or a directory that cannot be read is an error, where Git only prints a warning.
+
 ## Unsupported features
 
 Nothing is skipped silently. An operation that needs something this library does not support, such as an SSH remote, Git LFS or a hook, throws `GitFeatureNotSupportedException` before changing anything. A property next to each such operation tells in advance whether it can run.
 
-Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. For now, `Lfs` and `ExternalFilters` have an effect on `GitTreeBuilder`, `Hooks` on fetches and pushes of a repository on the disk, and `ReplacementReferences` on its history: the other operations concerned are still to come. For a remote, see `GitRemote.IsPushSupported`.
+Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. For now, `Lfs` and `ExternalFilters` have an effect on `GitTreeBuilder` and `GetStatus`, `Hooks` on fetches and pushes of a repository on the disk, and `ReplacementReferences` on its history and `GetStatus`: the other operations concerned are still to come. For a remote, see `GitRemote.IsPushSupported`.
 
 ## Third-party software
 

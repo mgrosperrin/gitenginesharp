@@ -1,6 +1,7 @@
 using System.Text;
 using GitEngineSharp.Core.Tests.Staging;
 using GitEngineSharp.Tests;
+using GitEngineSharp.WorkingTree;
 
 namespace GitEngineSharp.Core.Tests.WorkingTree;
 
@@ -27,6 +28,17 @@ public sealed class StatusReaderTests : IDisposable
         Assert.False(_git.CheckStatus().IsClean);
         _git.Git("add", ".");
         Assert.Equal(GitFileStatus.Added, Assert.Single(_git.CheckStatus().Entries).IndexStatus);
+    }
+
+    [Fact]
+    public void Empty_tree_can_be_missing()
+    {
+        var tree = _git.GitWithInput([], "hash-object", "-t", "tree", "--stdin");
+        var commit = _git.GitWithInput(
+            Encoding.ASCII.GetBytes($"tree {tree}\nauthor a <a@b> 1 +0000\ncommitter a <a@b> 1 +0000\n\n1\n"), "hash-object", "-t", "commit", "-w", "--stdin");
+        _git.Git("update-ref", "HEAD", commit);
+        Assert.False(File.Exists(Path.Join(_git.Path, ".git", "objects", tree[..2], tree[2..])));
+        Assert.True(_git.CheckStatus().IsClean);
     }
 
     [Fact]
@@ -499,6 +511,125 @@ public sealed class StatusReaderTests : IDisposable
         Assert.Equal(GitFileStatus.Modified, Assert.Single(_git.GetStatus().Entries).WorkingTreeStatus);
         _git.Git("rm", "-q", "--cached", "s");
         _git.CheckStatus();
+    }
+
+    [Theory]
+    [InlineData("+refs/heads/*:refs/remotes/../../x/*")]
+    [InlineData("+refs/heads/*:refs/remotes/origin")]
+    public void Invalid_rule_of_the_upstream_remote_is_refused(string rule)
+    {
+        Commit("file", "1");
+        _git.Git("config", "branch.main.remote", "origin");
+        _git.Git("config", "branch.main.merge", "refs/heads/main");
+        _git.Git("config", "remote.origin.url", "https://example.com/r.git");
+        _git.Git("config", "remote.origin.fetch", rule);
+        Assert.NotEqual(0, _git.TryRun("status").ExitCode);
+        Assert.Throws<GitInvalidDataException>(() => _git.GetStatus());
+    }
+
+    [Theory]
+    [InlineData("origin")]
+    [InlineData(".")]
+    public void Invalid_name_of_the_upstream_branch_is_refused(string remote)
+    {
+        Commit("file", "1");
+        _git.Git("config", "branch.main.remote", remote);
+        _git.Git("config", "branch.main.merge", "refs/heads/../../x");
+        _git.Git("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+        Assert.Throws<GitInvalidDataException>(() => _git.GetStatus());
+    }
+
+    [Fact]
+    public void Rule_for_an_object_does_not_prevent_the_status()
+    {
+        Commit("file", "1");
+        _git.Git("update-ref", "refs/remotes/origin/main", "HEAD");
+        _git.Git("config", "branch.main.remote", "origin");
+        _git.Git("config", "branch.main.merge", "refs/heads/main");
+        _git.Git("config", "remote.origin.url", "https://example.com/r.git");
+        _git.Git("config", "remote.origin.fetch", $"{_git.Git("rev-parse", "HEAD")}:refs/heads/object");
+        _git.Git("config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+        Assert.Equal(0, _git.CheckStatus().Upstream!.AheadBy);
+    }
+
+    [Fact]
+    public void Large_binary_file_is_not_loaded_to_look_for_line_endings()
+    {
+        _git.Git("config", "core.autocrlf", "true");
+        var content = new byte[16 * 1024 * 1024];
+        "text\r\n"u8.CopyTo(content);
+        content[^1] = 1;
+        var path = Path.Join(_git.Path, "large");
+        File.WriteAllBytes(path, content);
+        _git.Git("-c", "core.compression=1", "add", ".");
+        _git.Git("commit", "-q", "-m", "1");
+        File.SetLastWriteTimeUtc(path, Old);
+
+        var repository = _git.Open();
+        using var objects = repository.OpenObjectStore();
+        var index = _git.OpenIndex().Read(IndexSample.Token);
+        var comparer = new WorkingTreeComparer(repository, objects, index, () => null);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Equal(GitFileStatus.Unchanged, comparer.Compare(index.Entries[0], IndexSample.Token).Status);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 4 * 1024 * 1024);
+    }
+
+    [Fact]
+    public void Comparison_of_a_large_text_can_be_canceled()
+    {
+        _git.Git("config", "core.autocrlf", "true");
+        _git.Git("config", "core.safecrlf", "false");
+        var path = Path.Join(_git.Path, "large");
+        File.WriteAllText(path, string.Concat(Enumerable.Repeat("a line\r\n", 100_000)));
+        _git.Git("add", ".");
+        File.SetLastWriteTimeUtc(path, Old);
+        Assert.Equal(GitFileStatus.Unchanged, Assert.Single(_git.GetStatus().Entries).WorkingTreeStatus);
+
+        using var source = new CancellationTokenSource();
+        var repository = _git.Open();
+        using var objects = repository.OpenObjectStore();
+        var index = _git.OpenIndex().Read(IndexSample.Token);
+        var comparer = new WorkingTreeComparer(repository, objects, index, () => null);
+        source.Cancel();
+        Assert.Throws<OperationCanceledException>(() => comparer.Compare(index.Entries[0], source.Token));
+    }
+
+    [Theory]
+    [InlineData("lfs")]
+    [InlineData("other")]
+    public void File_whose_filter_is_ignored_is_not_recorded_in_the_index(string name)
+    {
+        _git.WriteFile("file.bin", "content");
+        Commit("file.txt", "content");
+        Commit(".gitattributes", $"*.bin filter={name}\n");
+        _git.Git("config", $"filter.{name}.clean", "cat");
+        File.SetLastWriteTimeUtc(Path.Join(_git.Path, "file.bin"), Old);
+        File.SetLastWriteTimeUtc(Path.Join(_git.Path, "file.txt"), Old);
+
+        var options = new GitRepositoryOptions { Lfs = GitUnsupportedFeatureBehavior.Ignore, ExternalFilters = GitUnsupportedFeatureBehavior.Ignore };
+        Assert.True(_git.GetStatus(Updating, options).IsClean);
+        var index = _git.OpenIndex().Read(IndexSample.Token);
+        var recorded = (uint)new DateTimeOffset(Old).ToUnixTimeSeconds();
+        Assert.Equal(recorded, index.Find("file.txt")!.Stamp.ModificationSeconds);
+        Assert.NotEqual(recorded, index.Find("file.bin")!.Stamp.ModificationSeconds);
+    }
+
+    [Fact]
+    public void Path_that_is_too_long_for_the_system_is_an_error()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        Commit("file", "1");
+        _git.Git("update-index", "--add", "--cacheinfo", $"100644,{_git.Git("rev-parse", "HEAD:file")},{new string('a', 300)}");
+        Assert.ThrowsAny<IOException>(() => _git.GetStatus());
+
+        // The parents of a longer path do not exist: there is nothing to read.
+        _git.Git("reset", "-q");
+        _git.Git("update-index", "--add", "--cacheinfo", $"100644,{_git.Git("rev-parse", "HEAD:file")},{string.Concat(Enumerable.Repeat("directory/", 600))}file");
+        Assert.Equal(GitFileStatus.Deleted, Assert.Single(_git.GetStatus().Entries).WorkingTreeStatus);
     }
 
     private static void DeleteDirectory(string path)

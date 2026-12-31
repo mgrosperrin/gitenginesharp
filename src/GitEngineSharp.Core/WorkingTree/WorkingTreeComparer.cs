@@ -14,17 +14,20 @@ internal sealed class WorkingTreeComparer
     private readonly WorkingTreeFiles _files;
     private readonly FileComparer _comparer;
     private readonly ContentComparer _contents;
+    private readonly SubmoduleSettings _submodules;
 
     /// <param name="repository">The repository, which must have a working tree.</param>
     /// <param name="objects">Its objects.</param>
     /// <param name="index">The index, which must not change during the comparison.</param>
+    /// <param name="readHeadTree">Reads the tree of the last commit, or gives null if there is none.</param>
     /// <exception cref="GitInvalidDataException">A setting is invalid.</exception>
-    public WorkingTreeComparer(DiskRepository repository, IObjectStore objects, StagingIndex index)
+    public WorkingTreeComparer(DiskRepository repository, IObjectStore objects, StagingIndex index, Func<GitTree?> readHeadTree)
     {
         (_repository, _index) = (repository, index);
         _files = new WorkingTreeFiles(repository.WorkTree ?? throw new ArgumentException("The repository has no working tree.", nameof(repository)));
         _comparer = new FileComparer(repository.Configuration);
         _contents = new ContentComparer(repository, objects, index, _files);
+        _submodules = new SubmoduleSettings(repository, objects, index, _files, readHeadTree);
     }
 
     /// <summary>Compares an entry with the file at its path.</summary>
@@ -33,11 +36,17 @@ internal sealed class WorkingTreeComparer
     /// <exception cref="IOException">The file cannot be read.</exception>
     /// <exception cref="UnauthorizedAccessException">The file cannot be read.</exception>
     /// <exception cref="GitFeatureNotSupportedException">The file changed, and it needs a filter or an encoding that is not supported.</exception>
-    /// <exception cref="GitException">The attributes of the file, or the submodule, are invalid.</exception>
+    /// <exception cref="GitException">The attributes of the file, the submodule or its settings are invalid.</exception>
     public FileChange Compare(IndexEntry entry, CancellationToken cancellationToken)
     {
         // The user has asked not to look at the file.
         if (entry.Stage == 0 && (entry.IsAssumedValid || entry.IsSkippedInWorkTree))
+        {
+            return new FileChange(GitFileStatus.Unchanged, entry.Mode);
+        }
+
+        var ignored = entry is { Stage: 0, Mode: GitFileMode.Submodule } ? _submodules.Get(entry.Path) : IgnoredSubmoduleChanges.None;
+        if (ignored == IgnoredSubmoduleChanges.All)
         {
             return new FileChange(GitFileStatus.Unchanged, entry.Mode);
         }
@@ -49,7 +58,7 @@ internal sealed class WorkingTreeComparer
 
         try
         {
-            var change = file.Mode == GitFileMode.Directory ? CompareDirectory(entry) : CompareFile(entry, file, cancellationToken);
+            var change = file.Mode == GitFileMode.Directory ? CompareDirectory(entry, ignored) : CompareFile(entry, file, cancellationToken);
             return change.Status == GitFileStatus.Deleted ? change
                 : entry.Stage != 0 ? change with { Status = GitFileStatus.Conflicted }
                 : entry.IsIntentToAdd ? change with { Status = GitFileStatus.Added }
@@ -83,12 +92,15 @@ internal sealed class WorkingTreeComparer
             return new FileChange(GitFileStatus.Unchanged, mode);
         }
 
-        return _contents.IsSame(entry, file, comparison == FileComparison.DifferentSize, cancellationToken)
-            ? new FileChange(GitFileStatus.Unchanged, mode) { VerifiedStamp = file.Stamp }
-            : new FileChange(GitFileStatus.Modified, mode);
+        return _contents.Compare(entry, file, comparison == FileComparison.DifferentSize, cancellationToken) switch
+        {
+            ContentComparison.Same => new FileChange(GitFileStatus.Unchanged, mode) { VerifiedStamp = file.Stamp },
+            ContentComparison.SameWithoutFilter => new FileChange(GitFileStatus.Unchanged, mode),
+            _ => new FileChange(GitFileStatus.Modified, mode),
+        };
     }
 
-    private FileChange CompareDirectory(IndexEntry entry)
+    private FileChange CompareDirectory(IndexEntry entry, IgnoredSubmoduleChanges ignored)
     {
         var path = _files.GetFullPath(entry.Path);
         var location = NestedRepository.Find(path, _repository);
@@ -108,7 +120,9 @@ internal sealed class WorkingTreeComparer
         }
 
         var head = NestedRepository.ReadHead(location);
-        var isSame = head is null || head == entry.Id;
-        return new FileChange(isSame ? GitFileStatus.NotExamined : GitFileStatus.Modified, GitFileMode.Submodule);
+        var status = head is not null && head != entry.Id ? GitFileStatus.Modified
+            : ignored == IgnoredSubmoduleChanges.Dirty ? GitFileStatus.Unchanged
+            : GitFileStatus.NotExamined;
+        return new FileChange(status, GitFileMode.Submodule);
     }
 }

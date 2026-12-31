@@ -49,17 +49,17 @@ internal sealed class ContentComparer
     /// <exception cref="UnauthorizedAccessException">The file cannot be read.</exception>
     /// <exception cref="GitFeatureNotSupportedException">The file needs a filter or an encoding that is not supported.</exception>
     /// <exception cref="GitException">The attributes of the file are invalid, or the content is part of a SHA-1 collision attack.</exception>
-    public bool IsSame(IndexEntry entry, FileState file, bool isResized, CancellationToken cancellationToken)
+    public ContentComparison Compare(IndexEntry entry, FileState file, bool isResized, CancellationToken cancellationToken)
     {
         var path = _files.GetFullPath(entry.Path);
         if (file.Mode == GitFileMode.SymbolicLink)
         {
-            return IsSameLink(entry, path, cancellationToken);
+            return IsSameLink(entry, path, cancellationToken) ? ContentComparison.Same : ContentComparison.Different;
         }
 
         if (file.Stamp.Size == 0 && SpecialFile.IsSpecial(path))
         {
-            return false;
+            return ContentComparison.Different;
         }
 
         var conversion = CreateConversion(entry.Path);
@@ -72,19 +72,54 @@ internal sealed class ContentComparer
             var support = new OperationSupport(_repository.Options);
             conversion.CheckAdd(support, isStoredAsIs);
             support.ThrowIfUnsupported();
-            if (conversion.IsChangedByAdd)
-            {
-                stream.Position = 0;
-                return ComputeConverted(entry, conversion, stream) == entry.Id;
-            }
 
             // The pointer that replaces a large file has another size, but is what Git stores.
-            return (!isResized || isStoredAsIs) && ComputeId(stream, buffer, read, entry.Id.Algorithm, cancellationToken) == entry.Id;
+            var isChanged = conversion.IsChangedByAdd;
+            if (!isChanged && isResized && !isStoredAsIs)
+            {
+                return ContentComparison.Different;
+            }
+
+            if (isChanged && conversion.IsKeptByAdd(() => Measure(stream, buffer, read, cancellationToken)))
+            {
+                isChanged = false;
+                stream.Position = 0;
+                read = stream.Read(buffer);
+            }
+
+            var id = isChanged
+                ? ComputeConverted(entry, conversion, stream, cancellationToken)
+                : ComputeId(stream, buffer, read, entry.Id.Algorithm, cancellationToken);
+            return id != entry.Id ? ContentComparison.Different
+                : HasFilter(conversion, isStoredAsIs) ? ContentComparison.SameWithoutFilter
+                : ContentComparison.Same;
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    /// <summary>Whether the file has a filter that is not supported, even if the options ignore it.</summary>
+    private static bool HasFilter(FileConversion conversion, bool isStoredAsIs)
+    {
+        var support = new OperationSupport(new GitRepositoryOptions());
+        conversion.CheckAdd(support, isStoredAsIs);
+        return !support.IsSupported;
+    }
+
+    /// <summary>Counts what tells whether a file is a text. The rest is not read once it is known to be binary.</summary>
+    private static TextStatistics Measure(FileStream stream, byte[] buffer, int read, CancellationToken cancellationToken)
+    {
+        var counter = new TextCounter();
+        while (read > 0 && !counter.IsBinary)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            counter.Append(buffer.AsSpan(0, read));
+            read = stream.Read(buffer);
+        }
+
+        return counter.Finish();
     }
 
     /// <summary>Computes the ID of a file as it is.</summary>
@@ -112,7 +147,7 @@ internal sealed class ContentComparer
         return remaining == 0 ? hasher.Finish() : null;
     }
 
-    private ObjectId ComputeConverted(IndexEntry entry, FileConversion conversion, FileStream stream)
+    private ObjectId ComputeConverted(IndexEntry entry, FileConversion conversion, FileStream stream, CancellationToken cancellationToken)
     {
         if (stream.Length > Array.MaxLength)
         {
@@ -120,11 +155,20 @@ internal sealed class ContentComparer
         }
 
         var content = new byte[stream.Length];
-        var length = stream.ReadAtLeast(content, content.Length, throwOnEndOfStream: false);
+        var length = 0;
+        int read;
+        stream.Position = 0;
+        do
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            read = stream.Read(content, length, Math.Min(BufferLength, content.Length - length));
+            length += read;
+        }
+        while (read > 0);
 
         // As in Git, a content that is invalid in its encoding is compared as it is.
         var converted = conversion.ToRepository(
-            content.AsMemory(0, length), isStored: false, () => _objects.Read(entry.Id, CancellationToken.None)?.Content, _ => { });
+            content.AsMemory(0, length), isStored: false, () => _objects.Read(entry.Id, cancellationToken)?.Content, _ => { });
         return ObjectHeader.ComputeId(GitObjectType.Blob, converted.Span, entry.Id.Algorithm);
     }
 

@@ -1,3 +1,4 @@
+using GitEngineSharp.Configuration;
 using GitEngineSharp.History;
 using GitEngineSharp.References;
 using GitEngineSharp.Repositories;
@@ -17,7 +18,7 @@ internal static class UpstreamFinder
     /// <param name="commitId">Its commit, or null if there is none yet.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The state, or null if the configuration defines no upstream branch that a fetch would store.</returns>
-    /// <exception cref="GitException">An object or a reference is invalid.</exception>
+    /// <exception cref="GitException">An object, a reference, a rule of the remote or the name of the upstream branch is invalid.</exception>
     public static GitUpstreamStatus? Find(
         GitConfiguration configuration,
         IObjectStore objects,
@@ -53,7 +54,7 @@ internal static class UpstreamFinder
                 .Count();
     }
 
-    private static string? FindName(GitConfiguration configuration, string branch)
+    private static GitPath? FindName(GitConfiguration configuration, string branch)
     {
         if (!branch.StartsWith(BranchPrefix, StringComparison.Ordinal))
         {
@@ -67,41 +68,26 @@ internal static class UpstreamFinder
             return null;
         }
 
-        // The branch of another branch of the same repository.
-        if (remote == ".")
-        {
-            return source.StartsWith("refs/", StringComparison.Ordinal) ? source : BranchPrefix + source;
-        }
-
-        // As in Git, a rule that excludes the branch from the fetch changes nothing here.
-        return configuration.GetAll($"remote.{remote}.fetch")
-            .Select(e => Convert(e.Value?.TrimStart('+') ?? "", source))
-            .FirstOrDefault(n => n is not null);
+        var name = remote == "."
+            ? source.StartsWith("refs/", StringComparison.Ordinal) ? source : BranchPrefix + source
+            : FindTrackingName(configuration, remote, source);
+        return name is null || ReferenceNameRules.IsValid(name.Value.Bytes) ? name
+            : throw new GitInvalidDataException($"The name of the upstream branch '{UntrustedText.Neutralize(name.Value.ToString())}' is invalid.");
     }
 
-    /// <summary>Gives the local name of a reference of the server according to a rule such as "refs/heads/*:refs/remotes/origin/*".</summary>
-    private static string? Convert(string rule, string source)
+    /// <summary>Gives the name under which a fetch would store a branch of the server.</summary>
+    private static GitPath? FindTrackingName(GitConfiguration configuration, string remote, string source)
     {
-        var separator = rule.LastIndexOf(':');
-        return separator >= 0 && separator < rule.Length - 1 && Match(rule[..separator], source) is { } match
-            ? rule[(separator + 1)..].Replace("*", match, StringComparison.Ordinal)
-            : null;
-    }
-
-    /// <summary>Gives what the "*" of a pattern stands for in a name, or null if the name does not match.</summary>
-    private static string? Match(string pattern, string name)
-    {
-        var star = pattern.IndexOf('*', StringComparison.Ordinal);
-        if (star < 0)
+        // As in Git, a rule that excludes the branch from the fetch changes nothing here. A rule for an object cannot designate a branch.
+        foreach (var entry in configuration.GetAll($"remote.{remote}.fetch"))
         {
-            return pattern == name ? "" : null;
+            var rule = entry.Value ?? "";
+            if (!Refspec.DesignatesObject(rule) && Refspec.Parse(rule).GetDestination(source) is { } name)
+            {
+                return name;
+            }
         }
 
-        var end = pattern[(star + 1)..];
-        return name.Length >= star + end.Length
-            && name.StartsWith(pattern[..star], StringComparison.Ordinal)
-            && name.EndsWith(end, StringComparison.Ordinal)
-            ? name[star..^end.Length]
-            : null;
+        return null;
     }
 }

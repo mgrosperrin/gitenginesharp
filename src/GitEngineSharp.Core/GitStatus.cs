@@ -3,7 +3,8 @@ namespace GitEngineSharp;
 /// <summary>The state of a working tree, like "git status". It is not updated afterwards.</summary>
 /// <remarks>
 /// Renamed files are not detected: they are a deleted file and an added one, as with "git status --no-renames". Whether the files of a
-/// submodule changed is not examined: see <see cref="GitFileStatus.NotExamined"/>.
+/// submodule changed is not examined: see <see cref="GitFileStatus.NotExamined"/>. The settings "submodule.*.ignore", also in ".gitmodules",
+/// and "diff.ignoreSubmodules" apply.
 /// </remarks>
 public sealed class GitStatus
 {
