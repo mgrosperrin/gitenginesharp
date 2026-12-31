@@ -1,6 +1,6 @@
 name: Scheduled
 
-# Tests that take too long for pull requests: they are marked Explicit in the code.
+# Tests that take too long for pull requests, or that need a real server. They are marked Explicit in the code.
 on:
   schedule:
     - cron: "17 3 * * 1"
@@ -27,3 +27,27 @@ jobs:
           global-json-file: global.json
       - run: dotnet build --configuration Release
       - run: dotnet test --no-build --configuration Release --project tests/GitEngineSharp.Core.Tests -- --explicit only
+
+  # Pushes to repositories that are only used for this. Without the variables and secrets of the environment, the tests fail:
+  # set the repository variable FORGE_TESTS to "true" once they exist.
+  forges:
+    name: Real forges
+    if: vars.FORGE_TESTS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: forges
+    concurrency: forges
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build --configuration Release
+      - run: dotnet test --no-build --configuration Release --project tests/GitEngineSharp.Client.Tests -- --explicit only
+        env:
+          GITHUB_TEST_URL: ${{ vars.GITHUB_TEST_URL }}
+          GITHUB_TEST_TOKEN: ${{ secrets.GITHUB_TEST_TOKEN }}
+          AZURE_TEST_URL: ${{ vars.AZURE_TEST_URL }}
+          AZURE_TEST_TOKEN: ${{ secrets.AZURE_TEST_TOKEN }}
