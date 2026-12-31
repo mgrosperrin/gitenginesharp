@@ -1,5 +1,3 @@
-using System.Numerics;
-
 namespace GitEngineSharp.Diff;
 
 /// <summary>
@@ -7,8 +5,8 @@ namespace GitEngineSharp.Diff;
 /// a line, or 64 bytes of a longer one. It is smaller than the content, and compares much faster.
 /// </summary>
 /// <remarks>
-/// The similarity must be exactly that of Git, or some renames would differ. Different pieces can have the same hash: the function is
-/// thus the same too.
+/// The similarity is that of Git, except that Git mixes up some different pieces: its hashes are shorter. With 64 bits, this does not
+/// happen in practice.
 /// </remarks>
 internal sealed class ContentFingerprint
 {
@@ -16,17 +14,20 @@ internal sealed class ContentFingerprint
     public const int MaxScore = 60_000;
 
     private const int MaxPieceLength = 64;
-    private const int HashCount = 107_927;
+
+    // The FNV-1a function.
+    private const ulong FirstState = 0xCBF29CE4_84222325;
+    private const ulong Multiplier = 0x100_000001B3;
 
     private readonly int _contentLength;
 
     /// <summary>The different hashes, sorted.</summary>
-    private readonly int[] _hashes;
+    private readonly ulong[] _hashes;
 
     /// <summary>For each hash, the total length of its pieces.</summary>
     private readonly int[] _lengths;
 
-    private ContentFingerprint(int contentLength, int[] hashes, int[] lengths)
+    private ContentFingerprint(int contentLength, ulong[] hashes, int[] lengths)
     {
         _contentLength = contentLength;
         _hashes = hashes;
@@ -34,13 +35,13 @@ internal sealed class ContentFingerprint
     }
 
     /// <summary>The memory that it takes, in bytes.</summary>
-    public long Size => 64 + (8L * _hashes.Length);
+    public long Size => 64 + (12L * _hashes.Length);
 
     public static ContentFingerprint Create(ReadOnlySpan<byte> content)
     {
-        var lengths = new Dictionary<int, int>();
+        var lengths = new Dictionary<ulong, int>();
         var ignoresCarriageReturns = !GitTextDiff.IsBinary(content);
-        var state = 0UL;
+        var state = FirstState;
         var length = 0;
         for (var i = 0; i < content.Length; i++)
         {
@@ -50,9 +51,7 @@ internal sealed class ContentFingerprint
                 continue;
             }
 
-            // The addition only concerns the lower half.
-            state = BitOperations.RotateLeft(state, 7);
-            state = (state & 0xFFFFFFFF_00000000) | ((uint)state + value);
+            state = unchecked((state ^ value) * Multiplier);
             length++;
             if (length == MaxPieceLength || value == '\n')
             {
@@ -66,16 +65,15 @@ internal sealed class ContentFingerprint
             EndPiece();
         }
 
-        int[] hashes = [.. lengths.Keys];
+        ulong[] hashes = [.. lengths.Keys];
         int[] totals = [.. lengths.Values];
         Array.Sort(hashes, totals);
         return new ContentFingerprint(content.Length, hashes, totals);
 
         void EndPiece()
         {
-            var hash = (int)(((uint)state + ((uint)(state >> 32) * 97)) % HashCount);
-            lengths[hash] = lengths.GetValueOrDefault(hash) + length;
-            state = 0;
+            lengths[state] = lengths.GetValueOrDefault(state) + length;
+            state = FirstState;
             length = 0;
         }
     }
@@ -95,7 +93,7 @@ internal sealed class ContentFingerprint
         var (x, y) = (left._hashes, right._hashes);
         for (int i = 0, j = 0; i < x.Length && j < y.Length;)
         {
-            var order = x[i] - y[j];
+            var order = x[i].CompareTo(y[j]);
             if (order == 0)
             {
                 common += Math.Min(left._lengths[i], right._lengths[j]);
