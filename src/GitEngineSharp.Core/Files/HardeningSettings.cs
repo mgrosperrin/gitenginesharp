@@ -71,7 +71,7 @@ internal sealed class HardeningSettings
     private static Parts Parse(string text)
     {
         var (start, added, removed) = (Default, Parts.None, Parts.None);
-        var items = text.Split(',').Select(item => item.TrimStart([' ', '\t', '\r', '\n'])).Where(item => item.Length > 0).ToList();
+        var items = text.Split(',').Select(item => item.TrimStart([' ', '\t', '\r', '\n'])).ToList();
         for (var i = 0; i < items.Count; i++)
         {
             // Git only recognizes "none" in the last position.
@@ -81,10 +81,16 @@ internal sealed class HardeningSettings
                 continue;
             }
 
-            // Names can be abbreviated, and then designate several parts. An unknown one belongs to another version of Git.
-            var isRemoved = items[i][0] == '-';
+            var isRemoved = items[i].StartsWith('-');
             var name = items[i][(isRemoved ? 1 : 0)..];
-            var parts = Names.Where(n => name.Length > 0 && n.Name.StartsWith(name, StringComparison.Ordinal))
+            if (name.Length == 0)
+            {
+                // Git ignores the rest.
+                break;
+            }
+
+            // Names can be abbreviated, and then designate several parts. An unknown one belongs to another version of Git.
+            var parts = Names.Where(n => n.Name.StartsWith(name, StringComparison.Ordinal))
                 .Aggregate(Parts.None, (all, n) => all | n.Parts);
             added |= isRemoved ? Parts.None : parts;
             removed |= isRemoved ? parts : Parts.None;

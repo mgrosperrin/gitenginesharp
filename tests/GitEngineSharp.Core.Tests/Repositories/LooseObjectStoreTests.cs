@@ -188,9 +188,13 @@ public sealed class LooseObjectStoreTests : IDisposable
         Assert.Equal(blobs.Count, Directory.GetFiles(ObjectsDirectory, "*", SearchOption.AllDirectories).Length);
     }
 
-    [Fact]
-    public async Task Directories_can_be_deleted_at_the_same_time()
+    [Theory]
+    [InlineData("umask")]
+    [InlineData("group")]
+    public async Task Directories_can_be_deleted_at_the_same_time(string shared)
     {
+        _git.Git("config", "core.sharedRepository", shared);
+        var store = new LooseObjectStore(ObjectsDirectory, GitHashAlgorithm.Sha1) { Options = ReadOptions() };
         using var stop = new CancellationTokenSource();
         var cleaning = Task.Run(
             () =>
@@ -206,7 +210,7 @@ public sealed class LooseObjectStoreTests : IDisposable
             for (var i = 0; i < 500; i++)
             {
                 var blob = GitBlob.Create(Encoding.ASCII.GetBytes($"content {i}"), GitHashAlgorithm.Sha1);
-                await CreateStore().WriteAsync(ObjectSource.FromObject(blob), Token);
+                await store.WriteAsync(ObjectSource.FromObject(blob), Token);
                 var path = GetPath(blob.Id);
                 Assert.True(File.Exists(path));
                 File.SetAttributes(path, FileAttributes.Normal);
@@ -298,6 +302,8 @@ public sealed class LooseObjectStoreTests : IDisposable
     [InlineData("added,-loose-object", true, true, true, true, true)]
     [InlineData("none,index", false, true, true, true, false)]
     [InlineData("index, none", false, false, false, true, false)]
+    [InlineData("index, none,", false, true, true, true, false)]
+    [InlineData("-,index", false, true, true, false, false)]
     [InlineData("obj,none", true, true, false, false, false)]
     [InlineData("-pack, unknown,", false, false, false, false, false)]
     public void Hardened_files_are_chosen_by_the_configuration(

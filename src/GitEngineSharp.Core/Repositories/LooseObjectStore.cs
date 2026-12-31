@@ -212,21 +212,33 @@ internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algori
 
         for (var i = 1; ; i++)
         {
-            if (!Directory.Exists(parent))
-            {
-                Directory.CreateDirectory(parent);
-                Options.Permissions?.Apply(parent);
-            }
-
             try
             {
+                if (!Directory.Exists(parent))
+                {
+                    Directory.CreateDirectory(parent);
+                    Options.Permissions?.Apply(parent);
+                }
+
                 return new FileStream(path, options);
             }
-            catch (DirectoryNotFoundException) when (i < MaxAttempts)
+            catch (Exception e) when (i < MaxAttempts && IsDeletion(e))
             {
                 // "git gc" has just deleted the directory because it was empty.
             }
         }
+    }
+
+    /// <summary>Whether a directory does not exist any longer. While it is being deleted, Windows refuses access to it.</summary>
+    private static bool IsDeletion(Exception error)
+    {
+        if (OperatingSystem.IsWindows() && error is UnauthorizedAccessException)
+        {
+            Thread.Sleep(1);
+            return true;
+        }
+
+        return error is DirectoryNotFoundException or FileNotFoundException;
     }
 
     private async ValueTask WriteFileAsync(FileStream file, ObjectSource source, CancellationToken cancellationToken)
