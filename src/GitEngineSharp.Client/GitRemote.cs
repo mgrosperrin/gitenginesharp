@@ -310,6 +310,11 @@ public sealed class GitRemote : IDisposable
         string movedReason,
         CancellationToken cancellationToken)
     {
+        if (expected is null)
+        {
+            ReferenceNameRules.ThrowIfCreationRefused(name, nameof(name));
+        }
+
         await using var connection = await _transport!.ConnectAsync(GitService.ReceivePack, cancellationToken).ConfigureAwait(false);
         var server = await ReadAdvertisementAsync(connection, cancellationToken).ConfigureAwait(false);
         if ((wanted ?? expected)!.Value.Algorithm != server.Algorithm)

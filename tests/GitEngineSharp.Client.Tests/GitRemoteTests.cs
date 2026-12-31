@@ -101,6 +101,30 @@ public class GitRemoteTests
     }
 
     [Fact]
+    public async Task Names_that_Git_does_not_create_can_be_read_and_deleted()
+    {
+        using var repository = new TestRepository();
+        var id = ObjectId.Parse(repository.Git("commit-tree", "-m", "x", repository.GitWithInput(default, "mktree")));
+        repository.Git("update-ref", "refs/tags/-old", id.ToString());
+        repository.Git("update-ref", "refs/heads/-old", id.ToString());
+        await using var server = await TestServer.StartAsync(GitHttpBackend.Serve(repository));
+        using var client = TestServer.CreateClient();
+        using var remote = Connect(server, client);
+
+        var branch = await remote.GetBranchAsync("-old", Cancellation);
+        Assert.Equal(id, branch.CommitId);
+        var (commit, tree) = CreateVersion("1", branch);
+        Assert.Equal(GitPushStatus.Updated, (await remote.PushAsync(commit, tree, branch, Cancellation)).Status);
+        Assert.Equal(GitPushStatus.Updated, (await remote.DeleteTagAsync("-old", id, Cancellation)).Status);
+
+        var created = await remote.GetBranchAsync("-new", Cancellation);
+        (commit, tree) = CreateVersion("1", created);
+        await Assert.ThrowsAsync<ArgumentException>(() => remote.PushAsync(commit, tree, created, Cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() => remote.PushTagAsync("HEAD", id, Cancellation));
+        Assert.Equal("refs/heads/-old", repository.Git("for-each-ref", "--format=%(refname)"));
+    }
+
+    [Fact]
     public async Task Tag_of_an_object_that_the_server_lacks_is_refused()
     {
         using var repository = new TestRepository();
