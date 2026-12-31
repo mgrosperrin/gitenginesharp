@@ -88,7 +88,7 @@ internal static class TreeNameRules
         return position == expected.Length;
     }
 
-    private static bool IsNonCharacter(int c) => (c & 0xFFFE) == 0xFFFE;
+    private static bool IsNonCharacter(int c) => c is 0xFFFE or 0xFFFF;
 
     private static bool IsIgnoredByHfs(int c) =>
         c is (>= 0x200C and <= 0x200F) or (>= 0x202A and <= 0x202E) or (>= 0x206A and <= 0x206F) or 0xFEFF;
