@@ -393,7 +393,7 @@ public sealed class DiskRepositoryTests : IDisposable
 
         var name = algorithm == GitHashAlgorithm.Sha1 ? "sha1" : "sha256";
         string[] options = isBare ? ["--bare"] : [];
-        _git.Git(["init", "-q", "-b", "topic/x", $"--object-format={name}", .. options, "../theirs"]);
+        _git.Git(["init", "-q", CreateTemplateOption(), "-b", "topic/x", $"--object-format={name}", .. options, "../theirs"]);
         var mine = isBare ? path : Path.Join(path, ".git");
         var theirs = isBare ? Path.Join(_git.Root, "theirs") : Path.Join(_git.Root, "theirs", ".git");
         Assert.Equal(List(theirs), List(mine));
@@ -441,7 +441,7 @@ public sealed class DiskRepositoryTests : IDisposable
 
         SetGlobal($"[core]\n sharedRepository = {value}\n[init]\n defaultBranch = trunk\n");
         _git.Environment["GIT_CONFIG_GLOBAL"] = Path.Join(_git.Root, "global");
-        _git.Git("init", "-q", "../theirs");
+        _git.Git("init", "-q", CreateTemplateOption(), "../theirs");
         RepositoryCreator.Create(Path.Join(_git.Root, "mine"), isBare: false, null, null, GetEnvironment());
 
         Assert.Equal(GetModes(Path.Join(_git.Root, "theirs", ".git")), GetModes(Path.Join(_git.Root, "mine", ".git")));
@@ -506,6 +506,17 @@ public sealed class DiskRepositoryTests : IDisposable
         : [
             .. FilesToCompare.Select(name => $"{name} {(OperatingSystem.IsWindows() ? default : File.GetUnixFileMode(Path.Join(directory, name)))}"),
         ];
+
+    /// <summary>Replaces the template of Git, since each machine can give other permissions to its files.</summary>
+    private string CreateTemplateOption()
+    {
+        var path = Path.Join(_git.Root, "template");
+        Directory.CreateDirectory(Path.Join(path, "info"));
+        Directory.CreateDirectory(Path.Join(path, "hooks"));
+        File.WriteAllText(Path.Join(path, "description"), "description");
+        File.WriteAllText(Path.Join(path, "info", "exclude"), "");
+        return $"--template={path}";
+    }
 
     private void SetGlobal(string content) => File.WriteAllText(Path.Join(_git.Root, "global"), content);
 
