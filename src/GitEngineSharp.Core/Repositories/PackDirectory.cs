@@ -10,9 +10,6 @@ internal sealed class PackDirectory(
 {
     private const string MultiPackIndexName = "multi-pack-index";
 
-    // The dates of files are not precise on all systems: if a directory was just changed, another change can give the same date.
-    private static readonly TimeSpan MinAge = TimeSpan.FromSeconds(3);
-
     private readonly Lock _lock = new();
     private volatile State? _state;
     private bool _isDisposed;
@@ -111,13 +108,6 @@ internal sealed class PackDirectory(
             Stamp? indexStamp = null;
             var folder = new DirectoryInfo(directory);
             var old = _state;
-            var time = folder.Exists ? folder.LastWriteTimeUtc : default;
-            if (old is not null && old.IsStable && old.Time == time && !old.Packs.Values.Any(p => p.IsDeleted))
-            {
-                return old;
-            }
-
-            var isStable = time < DateTime.UtcNow - MinAge;
             if (folder.Exists)
             {
                 var files = folder.GetFiles();
@@ -141,8 +131,7 @@ internal sealed class PackDirectory(
                 && names.All(n => old.Stamps.TryGetValue(n.Key, out var stamp) && stamp == n.Value && !old.Packs[n.Key].IsDeleted);
             if (isSame)
             {
-                _state = old! with { Time = time, IsStable = isStable };
-                return old;
+                return old!;
             }
 
             // The packs and the index that are replaced stay open as long as another thread uses them.
@@ -153,7 +142,7 @@ internal sealed class PackDirectory(
                     : new DiskPack(Path.Join(directory, n.Key), algorithm, limits, cache));
             var index = old is not null && old.IndexStamp == indexStamp ? old.Index : OpenMultiPackIndex(indexStamp);
             var indexed = index?.PackNames.ToHashSet() ?? [];
-            var state = new State(packs, names, [.. packs.Where(p => !indexed.Contains(p.Key)).Select(p => p.Value)], index, indexStamp, time, isStable);
+            var state = new State(packs, names, [.. packs.Where(p => !indexed.Contains(p.Key)).Select(p => p.Value)], index, indexStamp);
             _last = null;
             _state = state;
             return state;
@@ -183,8 +172,6 @@ internal sealed class PackDirectory(
     /// <param name="Others">The packs that the common index does not concern.</param>
     /// <param name="Index">The common index, or null if there is none.</param>
     /// <param name="IndexStamp">What it looked like, or null.</param>
-    /// <param name="Time">When the directory was changed.</param>
-    /// <param name="IsStable">Whether any later change will give another time.</param>
     private sealed record State(
-        Dictionary<string, DiskPack> Packs, Dictionary<string, Stamp> Stamps, DiskPack[] Others, MultiPackIndex? Index, Stamp? IndexStamp, DateTime Time, bool IsStable);
+        Dictionary<string, DiskPack> Packs, Dictionary<string, Stamp> Stamps, DiskPack[] Others, MultiPackIndex? Index, Stamp? IndexStamp);
 }
