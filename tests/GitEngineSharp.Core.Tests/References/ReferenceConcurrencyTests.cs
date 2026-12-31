@@ -27,6 +27,10 @@ public sealed class ReferenceConcurrencyTests : IDisposable
         _sample.Git.Git("update-ref", Counter, ids[0].ToString());
         _sample.Git.Git("symbolic-ref", "HEAD", Counter);
 
+        // To look for ambiguous names, Git reads "packed-refs" before it locks the branch. On Windows, it then only compares the length and
+        // the date, in seconds, to know whether the file has changed: it can accept an old value, and itself lose an update.
+        _sample.Git.Git("config", "core.warnAmbiguousRefs", "false");
+
         var successes = 0;
         var gitSuccesses = 0;
         var packs = 0;
@@ -48,7 +52,11 @@ public sealed class ReferenceConcurrencyTests : IDisposable
         TestContext.Current.TestOutputHelper?.WriteLine($"library: {successes}, git: {gitSuccesses}, packs: {packs}, creations: {creations}");
         Assert.True(successes > 0 && gitSuccesses > 0 && packs > 0, $"{successes} {gitSuccesses} {packs}");
         var store = _sample.Open();
-        Assert.Equal(successes + gitSuccesses, indexes[store.Find(Counter)!.TargetId!.Value]);
+        var last = indexes[store.Find(Counter)!.TargetId!.Value];
+        Assert.True(
+            successes + gitSuccesses == last,
+            $"{successes} + {gitSuccesses} updates, but the branch is at {last}:\n"
+                + string.Join("\n", store.ReadLog(Counter).Select(e => $"{indexes.GetValueOrDefault(e.OldId, -1)} -> {indexes.GetValueOrDefault(e.NewId, -1)} {e.Message}")));
         Assert.Equal(ids[successes + gitSuccesses].ToString(), _sample.Git.Git("rev-parse", Counter));
 
         // The logs contain each move, in order.

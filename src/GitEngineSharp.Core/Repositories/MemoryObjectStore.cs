@@ -27,6 +27,8 @@ internal sealed class MemoryObjectStore(GitHashAlgorithm algorithm) : IObjectSto
     /// <summary>The type of an object, or null if it is not there.</summary>
     public GitObjectType? FindType(ObjectId id) => _locations.TryGetValue(id, out var location) ? location.Type : null;
 
+    public long? FindLength(ObjectId id) => _locations.TryGetValue(id, out var location) ? location.Reader.ReadLength(location.Offset) : null;
+
     /// <summary>Reads an object, or returns null if it is not there.</summary>
     public PackObject? Read(ObjectId id, CancellationToken cancellationToken) =>
         _locations.TryGetValue(id, out var location) ? location.Reader.Read(location.Offset, cancellationToken) : null;
