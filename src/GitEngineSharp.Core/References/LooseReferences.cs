@@ -11,8 +11,11 @@ internal sealed class LooseReferences(RepositoryLocation location, GitHashAlgori
     /// <summary>Longer than any path. Some files, such as "FETCH_HEAD", have more lines, but only the first one counts.</summary>
     private const int MaxLength = 8192;
 
-    /// <summary>Links can form loops, in which the number of paths would grow exponentially.</summary>
-    private const int MaxDirectoryLinks = 100;
+    /// <summary>
+    /// Links can form loops, in which the number of paths would grow exponentially. Beyond 32 links in a path, macOS says that the file does
+    /// not exist: the limit is lower, to give an error on all systems.
+    /// </summary>
+    private const int MaxDirectoryLinks = 30;
 
     private static ReadOnlySpan<byte> WhiteSpace => " \t\r\n"u8;
 
