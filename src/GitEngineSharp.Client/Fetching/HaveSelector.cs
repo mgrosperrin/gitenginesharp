@@ -7,7 +7,7 @@ namespace GitEngineSharp.Fetching;
 /// Chooses the commits to mention to the server so that it finds what both sides have: from the most recent ones, without those
 /// that are already known to be common.
 /// </summary>
-internal sealed class HaveSelector(MemoryObjectStore store)
+internal sealed class HaveSelector(IObjectStore store)
 {
     private readonly PriorityQueue<ObjectId, long> _queue = new();
     private readonly Dictionary<ObjectId, State> _states = [];

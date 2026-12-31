@@ -9,7 +9,7 @@ namespace GitEngineSharp.Repositories;
 /// <param name="store">The objects that are already there, and complete.</param>
 /// <param name="pack">The objects that were received, or null.</param>
 /// <param name="shallow">The commits whose parents are not needed.</param>
-internal sealed class ConnectivityChecker(MemoryObjectStore store, MemoryPack? pack, IReadOnlySet<ObjectId> shallow)
+internal sealed class ConnectivityChecker(IObjectStore store, ReceivedPack? pack, IReadOnlySet<ObjectId> shallow)
 {
     private readonly HashSet<ObjectId> _found = [];
 

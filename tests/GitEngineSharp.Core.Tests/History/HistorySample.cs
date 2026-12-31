@@ -162,8 +162,8 @@ internal sealed class HistorySample : IDisposable
     private static async Task<GitRepository> ReadPackAsync(byte[] bytes, GitHashAlgorithm algorithm, IReadOnlySet<ObjectId> shallow)
     {
         var repository = new GitRepository(algorithm);
-        var pack = await repository.Objects.ReceiveAsync(PipeReader.Create(new MemoryStream(bytes)), new PackLimits(1 << 30, 1 << 30, 1 << 30, 1 << 30), TestContext.Current.CancellationToken);
-        repository.Objects.Add(pack, pack.Entries.Keys, shallow);
+        var pack = await ((MemoryObjectStore)repository.Objects).ReceiveAsync(PipeReader.Create(new MemoryStream(bytes)), new PackLimits(1 << 30, 1 << 30, 1 << 30, 1 << 30), TestContext.Current.CancellationToken);
+        ((MemoryObjectStore)repository.Objects).Add(pack, pack.Entries.Keys, shallow);
         return repository;
     }
 }

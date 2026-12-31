@@ -3,15 +3,15 @@ using GitEngineSharp.Packs;
 
 namespace GitEngineSharp.Repositories;
 
-/// <summary>A pack that was received in memory.</summary>
-internal sealed class MemoryPack : IDisposable
+/// <summary>A pack that was just received. Its objects can be read, but do not belong to the repository yet.</summary>
+internal sealed class ReceivedPack : IDisposable
 {
-    private readonly MemoryPackStorage _storage;
+    private readonly IPackStorage _storage;
     private readonly PackCache _cache;
     private readonly Dictionary<ObjectId, PackEntry> _entries;
 
-    public MemoryPack(
-        MemoryPackStorage storage, GitHashAlgorithm algorithm, IReadOnlyList<PackEntry> entries, PackLimits limits, PackCache cache)
+    public ReceivedPack(
+        IPackStorage storage, GitHashAlgorithm algorithm, IReadOnlyList<PackEntry> entries, PackLimits limits, PackCache cache)
     {
         (_storage, _cache) = (storage, cache);
         _entries = new Dictionary<ObjectId, PackEntry>(entries.Count);

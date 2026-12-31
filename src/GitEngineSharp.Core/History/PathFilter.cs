@@ -6,10 +6,10 @@ namespace GitEngineSharp.History;
 /// <summary>Compares some files or directories between two trees, without reading what surrounds them.</summary>
 internal sealed class PathFilter
 {
-    private readonly MemoryObjectStore _store;
+    private readonly IObjectStore _store;
     private readonly ReadOnlyMemory<byte>[][] _paths;
 
-    public PathFilter(MemoryObjectStore store, IEnumerable<GitPath> paths)
+    public PathFilter(IObjectStore store, IEnumerable<GitPath> paths)
     {
         _store = store;
         _paths = [.. paths.Select(Split)];

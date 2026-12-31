@@ -60,7 +60,9 @@ internal sealed class Inflater : IDisposable
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var read = storage.Read(offset, _input);
+
+            // Compression rarely makes data larger, and the rest belongs to other objects.
+            var read = storage.Read(offset, _input.AsSpan(0, (int)Math.Min(_input.Length, length - total + 64)));
             if (read == 0)
             {
                 throw new GitInvalidDataException("The pack ends in the middle of an object.");

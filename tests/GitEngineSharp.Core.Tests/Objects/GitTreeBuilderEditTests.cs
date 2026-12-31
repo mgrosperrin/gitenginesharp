@@ -3,6 +3,7 @@ using System.IO.Pipelines;
 using System.Text;
 using GitEngineSharp.Core.Tests.Packs;
 using GitEngineSharp.Packs;
+using GitEngineSharp.Repositories;
 using GitEngineSharp.Tests;
 
 namespace GitEngineSharp.Core.Tests.Objects;
@@ -265,8 +266,8 @@ public sealed class GitTreeBuilderEditTests : IDisposable
         var pack = _git.Run(Encoding.UTF8.GetBytes(objects + "\n"), "pack-objects", "-q", "--stdout");
         _repository = new GitRepository(GitHashAlgorithm.Sha1);
         var limits = new PackLimits(1 << 30, 1 << 30, 1 << 30, 1 << 30);
-        var received = await _repository.Objects.ReceiveAsync(PipeReader.Create(new MemoryStream(pack)), limits, Cancellation);
-        _repository.Objects.Add(received, received.Entries.Keys, new HashSet<ObjectId>());
+        var received = await ((MemoryObjectStore)_repository.Objects).ReceiveAsync(PipeReader.Create(new MemoryStream(pack)), limits, Cancellation);
+        ((MemoryObjectStore)_repository.Objects).Add(received, received.Entries.Keys, new HashSet<ObjectId>());
         return commit;
     }
 
