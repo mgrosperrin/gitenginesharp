@@ -200,6 +200,7 @@ public sealed class GitTreeBuilderEditTests : IDisposable
         Assert.True(builder.Build().IsUnchanged);
         builder.Remove("a");
         var before = builder.Build().Id;
+        Assert.True(builder.IsAddFileSupported("a/missing/x"));
         Assert.Throws<GitObjectNotFoundException>(() => builder.AddFile("a/missing/x", "x"u8.ToArray()));
         Assert.Throws<GitObjectNotFoundException>(() => builder.AddExisting("a/missing/x", GitFileMode.File, ObjectId.Parse(blob)));
         Assert.Equal(before, builder.Build().Id);

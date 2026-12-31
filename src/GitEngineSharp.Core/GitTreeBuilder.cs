@@ -76,16 +76,24 @@ public sealed class GitTreeBuilder
 
     /// <summary>
     /// Whether a file with any content can have this path. False if the original commit stores it with Git LFS: only another LFS pointer
-    /// is then accepted, unless <see cref="GitRepositoryOptions.Lfs"/> is ignored. Nothing is changed, and other obstacles are not checked.
+    /// is then accepted, unless <see cref="GitRepositoryOptions.Lfs"/> is ignored. Nothing is changed, and other obstacles are not looked for, not
+    /// even unreadable data in the original commit. That file is read from the memory of the repository.
     /// </summary>
     /// <param name="path">The path of the file.</param>
     /// <returns>Whether nothing unsupported prevents it.</returns>
-    /// <exception cref="GitException">A directory of the original commit is missing or cannot be changed.</exception>
     public bool IsAddFileSupported(GitPath path)
     {
         lock (_lock)
         {
-            return CheckLfs(path, content: null, id: null).IsSupported;
+            try
+            {
+                return CheckLfs(path, content: null, id: null).IsSupported;
+            }
+            catch (GitException)
+            {
+                // Adding the file will report it.
+                return true;
+            }
         }
     }
 
@@ -132,7 +140,7 @@ public sealed class GitTreeBuilder
             CheckLfs(path, content, blob.Id).ThrowIfUnsupported();
             var newMode = mode ?? (existing?.Mode == GitFileMode.Executable ? GitFileMode.Executable : GitFileMode.File);
             AddNodeCore(path, new Node(null, newMode, blob.Id));
-            _blobs.TryAdd(blob.Id, ObjectSource.FromObject(blob));
+            _blobs[blob.Id] = ObjectSource.FromObject(blob);
         }
 
         return blob.Id;
@@ -479,7 +487,12 @@ public sealed class GitTreeBuilder
             CheckPathCore(path, mode);
             CheckLfs(path, blob.Memory, blob.Id).ThrowIfUnsupported();
             AddNodeCore(path, new Node(null, mode, blob.Id));
-            _blobs.TryAdd(blob.Id, blob);
+
+            // The last source is the most likely to be still readable, and memory always is.
+            if (blob.Memory is not null || _blobs.GetValueOrDefault(blob.Id)?.Memory is null)
+            {
+                _blobs[blob.Id] = blob;
+            }
         }
     }
 
