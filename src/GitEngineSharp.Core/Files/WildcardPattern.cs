@@ -53,6 +53,12 @@ internal sealed class WildcardPattern
             return false;
         }
 
+        // Most of the patterns end with an ordinary character, which excludes most of the texts.
+        if (_tokens is [.., { Kind: TokenKind.Byte } last] && last.Value != (_ignoreCase ? ToLower(text[^1]) : text[^1]))
+        {
+            return false;
+        }
+
         // Follows all the possible positions in the pattern at once. Position n means that the first n tokens have matched.
         var length = _tokens.Count + 1;
         var buffer = ArrayPool<bool>.Shared.Rent(length * 2);
@@ -104,7 +110,7 @@ internal sealed class WildcardPattern
             {
                 TokenKind.Byte => value == token.Value,
                 TokenKind.Any => !_isPath || !isSlash,
-                TokenKind.Set => (!_isPath || !isSlash) && token.Set![value],
+                TokenKind.Set => (!_isPath || !isSlash) && (token.Set![value >> 6] & (1UL << value)) != 0,
                 TokenKind.Directories => isSlash,
                 _ => false,
             };
@@ -167,7 +173,7 @@ internal sealed class WildcardPattern
                         return false;
                     }
 
-                    _tokens.Add(new Token(TokenKind.Set, 0, set));
+                    _tokens.Add(new Token(TokenKind.Set, 0, Pack(set)));
                     break;
                 default:
                     _tokens.Add(new Token(TokenKind.Byte, _ignoreCase ? ToLower(value) : value, null));
@@ -193,9 +199,15 @@ internal sealed class WildcardPattern
             var isAlone = end - start > 1 && (start == 0 || pattern[start - 1] == '/');
             if (isAlone && end < pattern.Length && pattern[end] == '/')
             {
+                end++;
+                if (_tokens is [.., { Kind: TokenKind.Directories }])
+                {
+                    // Repeating "**/" changes nothing.
+                    return end;
+                }
+
                 _tokens.Add(new Token(TokenKind.Optional, 0, null));
                 kind = TokenKind.Directories;
-                end++;
             }
             else if (!isAlone || (end < pattern.Length && !pattern[end..].StartsWith("\\/"u8)))
             {
@@ -205,6 +217,18 @@ internal sealed class WildcardPattern
 
         _tokens.Add(new Token(kind, 0, null));
         return end;
+    }
+
+    /// <summary>Uses one bit for each byte: a hostile pattern can contain many sets.</summary>
+    private static ulong[] Pack(bool[] set)
+    {
+        var result = new ulong[4];
+        for (var value = 0; value < set.Length; value++)
+        {
+            result[value >> 6] |= set[value] ? 1UL << value : 0;
+        }
+
+        return result;
     }
 
     /// <summary>Reads "[...]" and moves after it. Returns the bytes accepted, or null if it is invalid.</summary>
@@ -319,7 +343,7 @@ internal sealed class WildcardPattern
             _ when name.SequenceEqual("lower"u8) => char.IsAsciiLetterLower,
             _ when name.SequenceEqual("print"u8) => c => c is >= ' ' and <= '~',
             _ when name.SequenceEqual("punct"u8) => c => c is > ' ' and <= '~' && !char.IsAsciiLetterOrDigit(c),
-            _ when name.SequenceEqual("space"u8) => c => c is ' ' or (>= '\t' and <= '\r'),
+            _ when name.SequenceEqual("space"u8) => c => c is ' ' or '\t' or '\n' or '\r',
             _ when name.SequenceEqual("upper"u8) => _ignoreCase ? char.IsAsciiLetter : char.IsAsciiLetterUpper,
             _ when name.SequenceEqual("xdigit"u8) => char.IsAsciiHexDigit,
             _ => null,
@@ -337,5 +361,5 @@ internal sealed class WildcardPattern
         return true;
     }
 
-    private readonly record struct Token(TokenKind Kind, byte Value, bool[]? Set);
+    private readonly record struct Token(TokenKind Kind, byte Value, ulong[]? Set);
 }

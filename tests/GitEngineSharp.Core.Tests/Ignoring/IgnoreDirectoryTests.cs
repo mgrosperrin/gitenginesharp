@@ -78,6 +78,7 @@ public sealed class IgnoreDirectoryTests : IDisposable
     [InlineData("a/\nb\n", "a", "b", "d/a/c", "d/b/c")]
     [InlineData("d/a\n/b\nc/\n", "a", "b", "d/a", "e/d/a", "d/b", "e/c/a", "c")]
     [InlineData("**/a\nd/**\ne/**/b\n**/f/c\n**\n!**/b\n", "a", "b", "d/a", "d/e/b", "e/b", "e/d/f/b", "e/f/c", "f/c")]
+    [InlineData("a/**/**/**/b\n**/**/c\nd[[:space:]]\n", "a/b", "a/d/e/b", "b", "c", "e/f/c", "d ", "d\v")]
     [InlineData("a**b\nd/a**b\n?***/c\n", "acb", "e/acb", "d/a/b", "d/acb", "d/e/c", "de/c")]
     [InlineData("[a-c].x\n[!a].y\n[[:upper:]]z\n?/q\nd[/]p\n[a\nr\\\n", "a.x", "d.x", "a.y", "b.y", "Az", "bz", "d/q", "dd/q", "d/p", "[a", "r")]
     [InlineData("ABC\n*.TXT\nD/A\nB*C\n\\E\n[F-G]\n[H]\n\\Éa\n", "abc", "a.txt", "d/a", "bxc", "e", "f", "h", "éa")]
@@ -210,7 +211,7 @@ public sealed class IgnoreDirectoryTests : IDisposable
     [Fact]
     public void Total_length_of_the_rules_is_limited()
     {
-        var content = string.Concat(Enumerable.Repeat(new string('a', 1023) + "\n", 1500));
+        var content = string.Concat(Enumerable.Repeat(new string('a', 1023) + "\n", 400));
         Write(".gitignore", content);
         Write("d/.gitignore", content);
         Write("d/e/.gitignore", content);
@@ -229,7 +230,7 @@ public sealed class IgnoreDirectoryTests : IDisposable
     [InlineData("a\n")]
     public void Hostile_file_takes_a_bounded_time(string part)
     {
-        Write(".gitignore", string.Concat(Enumerable.Repeat(part, 1024 * 1024 / part.Length)) + "c");
+        Write(".gitignore", string.Concat(Enumerable.Repeat(part, 1_000_000 / part.Length)) + "c");
         var time = Stopwatch.StartNew();
         Assert.Null(Open().Find(new string('a', 254) + "d", isDirectory: false));
         Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));

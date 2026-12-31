@@ -55,7 +55,7 @@ internal static class IgnoreFile
     {
         // A pipe, on which a program could wait forever, has a length of 0.
         var file = new FileInfo(path);
-        return file.Exists && file.LinkTarget is null && file.Length > 0 ? Read(path, maxLength) : [];
+        return GetAttributes(path) is not null && file.Exists && file.LinkTarget is null && file.Length > 0 ? Read(path, maxLength) : [];
     }
 
     /// <summary>Reads a file that the user has designated, possibly through symbolic links.</summary>
@@ -69,7 +69,7 @@ internal static class IgnoreFile
     {
         const string NullDevice = "/dev/null";
         var file = new FileInfo(path);
-        if (path == NullDevice || (!file.Exists && !Directory.Exists(path)))
+        if (path == NullDevice || GetAttributes(path) is null)
         {
             return [];
         }
@@ -80,6 +80,19 @@ internal static class IgnoreFile
         }
 
         return Read(path, maxLength);
+    }
+
+    /// <summary>Gives null if there is no such file. Other methods also say so if access is denied: rules would be missed.</summary>
+    private static FileAttributes? GetAttributes(string path)
+    {
+        try
+        {
+            return File.GetAttributes(path);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
 
     private static byte[] Read(string path, int maxLength)

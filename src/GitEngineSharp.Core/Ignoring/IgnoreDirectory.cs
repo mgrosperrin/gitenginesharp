@@ -19,12 +19,14 @@ internal sealed class IgnoreDirectory
     /// <summary>
     /// The total length of the files that apply to a directory. Git accepts 100 MB for each one, but the time of each query depends on it.
     /// </summary>
-    private const int MaxTotalLength = 4 * 1024 * 1024;
+    private const int MaxTotalLength = 1024 * 1024;
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private readonly IgnoreDirectory? _parent;
-    private readonly string _filePath;
+
+    /// <summary>The path for the file system, or null if it is not needed because everything in the directory is ignored.</summary>
+    private readonly string? _filePath;
 
     /// <summary>The path relative to the working tree, with a slash at the end. Empty for the working tree itself.</summary>
     private readonly byte[] _path;
@@ -53,7 +55,6 @@ internal sealed class IgnoreDirectory
     private IgnoreDirectory(IgnoreDirectory parent, GitPath name)
     {
         _parent = parent;
-        _filePath = Path.Join(parent._filePath, Decode(name));
         _path = [.. parent._path, .. name.Bytes, (byte)'/'];
         _sharedRules = parent._sharedRules;
         _ignoreCase = parent._ignoreCase;
@@ -61,6 +62,7 @@ internal sealed class IgnoreDirectory
         _ignoredBy = parent.Find(name, isDirectory: true) is { IsNegated: false } rule ? rule : null;
         if (_ignoredBy is null)
         {
+            _filePath = Path.Join(parent._filePath, Decode(name));
             ReadRules(ref _totalLength);
         }
     }
@@ -157,7 +159,6 @@ internal sealed class IgnoreDirectory
     /// <summary>Converts a name for the file system. .NET cannot designate a name that is not valid UTF-8: its rules would be missed.</summary>
     private static string Decode(GitPath name)
     {
-        CheckName(name);
         try
         {
             return StrictUtf8.GetString(name.Bytes);
