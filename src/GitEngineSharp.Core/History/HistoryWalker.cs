@@ -17,6 +17,9 @@ internal sealed class HistoryWalker
     // The commits that the caller excluded by name.
     private readonly HashSet<ObjectId> _limits = [];
 
+    // Commits whose parents are all excluded. Without this, the parents of a merge would be visited once for each of its children.
+    private readonly HashSet<ObjectId> _withExcludedParents = [];
+
     // Including commits that were not reached yet: this is known as soon as a commit that comes from them is read.
     private readonly HashSet<ObjectId> _excluded = [];
 
@@ -38,6 +41,7 @@ internal sealed class HistoryWalker
             var node = graph.Resolve(id, cancellationToken);
             _limits.Add(node.Id);
             Exclude(node.Id);
+            ExcludeParents(node);
             Enqueue(node);
         }
     }
@@ -59,7 +63,10 @@ internal sealed class HistoryWalker
             cancellationToken.ThrowIfCancellationRequested();
             Follow(item, cancellationToken);
             yield return item;
-            ThrowIfTruncated(item);
+            if (item.Node.IsTruncated && !_options.AllowTruncatedHistory)
+            {
+                throw new GitTruncatedHistoryException();
+            }
         }
     }
 
@@ -69,6 +76,7 @@ internal sealed class HistoryWalker
         var selected = new List<Item>();
         var oldest = long.MaxValue;
         var margin = MarginForWrongDates;
+        var isUncertain = false;
         while (_queue.Count > 0 && (_pending > 0 || (selected.Count > 0 && (_queue.NextDate >= oldest || margin-- > 0))))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -79,7 +87,6 @@ internal sealed class HistoryWalker
                 Follow(item, cancellationToken);
                 selected.Add(item);
                 oldest = Math.Min(oldest, item.Node.Date);
-                ThrowIfTruncated(item);
                 continue;
             }
 
@@ -87,22 +94,21 @@ internal sealed class HistoryWalker
             {
                 var node = _graph.Get(parent, cancellationToken);
                 Exclude(parent);
-                foreach (var ancestor in node.ParentIds)
-                {
-                    Exclude(ancestor);
-                }
-
+                ExcludeParents(node);
                 Enqueue(node);
             }
 
             // What is still to be listed could be in the missing history of what is excluded.
-            if (_pending > 0)
-            {
-                ThrowIfTruncated(item);
-            }
+            isUncertain |= item.Node.IsTruncated && _pending > 0;
         }
 
         selected.RemoveAll(IsExcluded);
+        isUncertain |= selected.Exists(i => i.Node.IsTruncated);
+        if (isUncertain && selected.Count > 0 && !_options.AllowTruncatedHistory)
+        {
+            throw new GitTruncatedHistoryException();
+        }
+
         return selected;
     }
 
@@ -244,11 +250,14 @@ internal sealed class HistoryWalker
         }
     }
 
-    private void ThrowIfTruncated(Item item)
+    private void ExcludeParents(CommitNode node)
     {
-        if (item.Node.IsTruncated && !_options.AllowTruncatedHistory)
+        if (_withExcludedParents.Add(node.Id))
         {
-            throw new GitTruncatedHistoryException();
+            foreach (var parent in node.ParentIds)
+            {
+                Exclude(parent);
+            }
         }
     }
 

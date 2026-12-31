@@ -104,6 +104,29 @@ public class GitHistoryTests
     }
 
     [Fact]
+    public async Task Merge_with_a_parent_excluded_by_a_more_recent_commit_is_listed()
+    {
+        // 5 merges 1 and 2, and takes the content of 1. Both are excluded: 2 by name, and 1 as the parent of 3, itself excluded twice.
+        using var sample = await HistorySample.CreateWithContentAsync((1, [], "x"), (2, [], "y"), (3, [1], "x"), (4, [3], "x"), (5, [1, 2], "x"));
+        var ids = sample.Ids;
+        var options = new GitHistoryOptions { Excluded = [ids[1], ids[3], ids[2]], Paths = ["a"] };
+
+        Assert.Equal($"{ids[4]}", sample.Git.Git(GetArguments([ids[4]], options)));
+        Assert.Equal(ids[4], Assert.Single(sample.Repository.GetHistory(ids[4], options, Cancellation)).Id);
+    }
+
+    [Fact]
+    public async Task Truncated_history_of_a_commit_excluded_late_does_not_matter()
+    {
+        // 2 is found before its exclusion, since all the dates are the same: 1 - 2 - 3, and 2 - 4 - 5 - 6.
+        using var sample = await HistorySample.CreateAsync((1, []), (1, [1]), (1, [2]), (1, [2]), (1, [4]), (1, [5]));
+        var ids = sample.Ids;
+        using var repository = await sample.ReadTruncatedAsync(ids.Skip(1), new HashSet<ObjectId> { ids[1] });
+
+        Assert.Equal(ids[2], Assert.Single(repository.GetHistory(ids[2], new GitHistoryOptions { Excluded = [ids[5]] }, Cancellation)).Id);
+    }
+
+    [Fact]
     public async Task Excluded_commit_with_a_missing_history_is_reported()
     {
         // The missing history of 4 contains 2, which is thus excluded for Git: 1 - 2 - 3 - 4, and 2 - 5.
@@ -120,16 +143,41 @@ public class GitHistoryTests
     public async Task Long_history_is_walked_in_linear_time()
     {
         const int Count = 50_000;
-        using var sample = await HistorySample.CreateAsync(
+        var (repository, ids) = await HistorySample.BuildAsync(
             [.. Enumerable.Range(1, Count).Select(i => ((long)i, i == 1 ? Array.Empty<int>() : i % 3 == 0 ? [i - 1, i - 2] : [i - 1]))]);
 
         var time = Stopwatch.StartNew();
-        foreach (var order in Enum.GetValues<GitHistoryOrder>())
+        using (repository)
         {
-            Assert.Equal(Count, sample.Repository.GetHistory(sample.Ids[^1], new GitHistoryOptions { Order = order }, Cancellation).Count());
+            foreach (var order in Enum.GetValues<GitHistoryOrder>())
+            {
+                Assert.Equal(Count, repository.GetHistory(ids[^1], new GitHistoryOptions { Order = order }, Cancellation).Count());
+            }
         }
 
         Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(20));
+    }
+
+    [Fact]
+    public async Task Large_excluded_merge_is_walked_in_linear_time()
+    {
+        // Many roots, one merge of all of them, and many children of this merge. The last commit also has an old parent: everything
+        // that is more recent must be excluded before it is reached.
+        const int Count = 30_000;
+        var (repository, ids) = await HistorySample.BuildAsync(
+        [
+            .. Enumerable.Repeat((1L, Array.Empty<int>()), Count), (2, [.. Enumerable.Range(1, Count)]),
+            .. Enumerable.Repeat((3L, new[] { Count + 1 }), Count), (4, [.. Enumerable.Range(Count + 2, Count)]), (0, []), (5, [Count + 2, (2 * Count) + 3]),
+        ]);
+
+        var time = Stopwatch.StartNew();
+        var range = new GitHistoryOptions { Excluded = [ids[^3]] };
+        using (repository)
+        {
+            Assert.Equal([ids[^1], ids[^2]], repository.GetHistory(ids[^1], range, Cancellation).Select(c => c.Id));
+        }
+
+        Assert.InRange(time.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(8));
     }
 
     private static string[] GetArguments(ObjectId[] tips, GitHistoryOptions options) =>

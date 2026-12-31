@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Pipelines;
 using System.Text;
+using GitEngineSharp.Objects;
 using GitEngineSharp.Packs;
 using GitEngineSharp.Tests;
 
@@ -58,11 +59,45 @@ internal sealed class HistorySample : IDisposable
         return result;
     }
 
+    /// <summary>Creates a history from the parents of each commit, and the content of the file "a".</summary>
+    public static async Task<HistorySample> CreateWithContentAsync(params (long Date, int[] Parents, string Content)[] commits)
+    {
+        var result = new HistorySample(GitHashAlgorithm.Sha1);
+        foreach (var (date, parents, content) in commits)
+        {
+            result.Add(date, parents, [("a", content)]);
+        }
+
+        await result.LoadAsync();
+        return result;
+    }
+
+    /// <summary>Creates a large history without Git, which can be very slow to create some of them.</summary>
+    public static async Task<(GitRepository Repository, ObjectId[] Ids)> BuildAsync(params (long Date, int[] Parents)[] commits)
+    {
+        var tree = GitTree.Create([]);
+        var ids = new ObjectId[commits.Length];
+        var objects = new List<ObjectSource> { ObjectSource.FromObject(tree) };
+        for (var i = 0; i < commits.Length; i++)
+        {
+            var identity = new GitIdentity("A", "a@x", DateTimeOffset.FromUnixTimeSeconds(commits[i].Date));
+            var commit = GitCommit.Create(tree.Id, commits[i].Parents.Select(p => ids[p - 1]), identity, identity, $"commit {i + 1}");
+            ids[i] = commit.Id;
+            objects.Add(ObjectSource.FromObject(commit));
+        }
+
+        using var stream = new MemoryStream();
+        var output = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
+        await PackWriter.WriteAsync(output, objects, GitHashAlgorithm.Sha1, TestContext.Current.CancellationToken);
+        await output.CompleteAsync();
+        return (await ReadPackAsync(stream.ToArray(), GitHashAlgorithm.Sha1, new HashSet<ObjectId>()), ids);
+    }
+
     /// <summary>Reads what a client would have if Git gave it only some commits, the others being missing.</summary>
     public async Task<GitRepository> ReadTruncatedAsync(IEnumerable<ObjectId> commits, IReadOnlySet<ObjectId> shallow)
     {
         var ids = commits.SelectMany(c => Git.Git("rev-list", "--objects", "--no-walk", $"{c}").Split('\n').Select(l => l.Split(' ')[0]));
-        return await ReadAsync(string.Join('\n', ids.Distinct()) + "\n", shallow, "pack-objects", "-q", "--stdout");
+        return await ReadAsync(string.Join('\n', ids.Distinct()) + "\n", shallow);
     }
 
     public void Dispose()
@@ -75,7 +110,7 @@ internal sealed class HistorySample : IDisposable
     {
         var number = _ids.Count + 1;
         _ids.Add(default);
-        _stream.Append(CultureInfo.InvariantCulture, $"commit refs/heads/c{number}\nmark :{number}\ncommitter A <a@x> {date} +0000\n");
+        _stream.Append(CultureInfo.InvariantCulture, $"{(parents.Length == 0 ? "reset refs/heads/all\n" : "")}commit refs/heads/all\nmark :{number}\ncommitter A <a@x> {date} +0000\n");
         _stream.Append(CultureInfo.InvariantCulture, $"data <<E\ncommit {number}\nE\n");
         for (var i = 0; i < parents.Length; i++)
         {
@@ -100,13 +135,18 @@ internal sealed class HistorySample : IDisposable
             _ids[int.Parse(parts[0][1..], CultureInfo.InvariantCulture) - 1] = ObjectId.Parse(parts[1]);
         }
 
-        Repository = await ReadAsync("", new HashSet<ObjectId>(), "pack-objects", "-q", "--all", "--stdout");
+        var objects = Git.Git("cat-file", "--batch-all-objects", "--batch-check=%(objectname)");
+        Repository = await ReadAsync(objects + "\n", new HashSet<ObjectId>());
     }
 
-    private async Task<GitRepository> ReadAsync(string input, IReadOnlySet<ObjectId> shallow, params string[] arguments)
+    private async Task<GitRepository> ReadAsync(string objects, IReadOnlySet<ObjectId> shallow)
     {
-        var bytes = Git.Run(Encoding.UTF8.GetBytes(input), arguments);
-        var algorithm = _ids.Count > 0 ? _ids[0].Algorithm : GitHashAlgorithm.Sha1;
+        var bytes = Git.Run(Encoding.UTF8.GetBytes(objects), "pack-objects", "-q", "--stdout");
+        return await ReadPackAsync(bytes, _ids[0].Algorithm, shallow);
+    }
+
+    private static async Task<GitRepository> ReadPackAsync(byte[] bytes, GitHashAlgorithm algorithm, IReadOnlySet<ObjectId> shallow)
+    {
         var repository = new GitRepository(algorithm);
         var pack = await repository.Objects.ReceiveAsync(PipeReader.Create(new MemoryStream(bytes)), new PackLimits(1 << 30, 1 << 30, 1 << 30, 1 << 30), TestContext.Current.CancellationToken);
         repository.Objects.Add(pack, pack.Entries.Keys, shallow);
