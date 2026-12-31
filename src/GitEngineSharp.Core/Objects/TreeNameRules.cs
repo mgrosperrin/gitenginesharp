@@ -5,7 +5,7 @@ namespace GitEngineSharp.Objects;
 
 /// <summary>
 /// Names that must not appear in a tree because a checkout could write outside the working tree or inside ".git".
-/// Same rules as "git fsck", on every platform: a tree created on Linux can be checked out on Windows or macOS.
+/// Same rules as "git fsck", with those of Git for Windows on every platform: a tree created on Linux can be checked out on Windows or macOS.
 /// </summary>
 internal static class TreeNameRules
 {
@@ -94,18 +94,18 @@ internal static class TreeNameRules
         c is (>= 0x200C and <= 0x200F) or (>= 0x202A and <= 0x202E) or (>= 0x206A and <= 0x206F) or 0xFEFF;
 
     private static bool IsNtfsDotGit(ReadOnlySpan<byte> name) =>
-        (StartsWith(name, ".git") && IsNtfsEnd(name[4..], orSeparator: true))
-        || (StartsWith(name, "git~1") && IsNtfsEnd(name[5..], orSeparator: true));
+        (StartsWith(name, ".git") && IsNtfsEnd(name[4..]))
+        || (StartsWith(name, "git~1") && IsNtfsEnd(name[5..]));
 
     private static bool IsNtfsDotGitModules(ReadOnlySpan<byte> name)
     {
         const string LongName = ".gitmodules";
-        if (StartsWith(name, LongName) && IsNtfsEnd(name[LongName.Length..], orSeparator: false))
+        if (StartsWith(name, LongName) && IsNtfsEnd(name[LongName.Length..]))
         {
             return true;
         }
 
-        if (name.Length < ShortNameLength || !IsNtfsEnd(name[ShortNameLength..], orSeparator: false))
+        if (name.Length < ShortNameLength || !IsNtfsEnd(name[ShortNameLength..]))
         {
             return false;
         }
@@ -129,9 +129,9 @@ internal static class TreeNameRules
         name.Length >= prefix.Length && Ascii.EqualsIgnoreCase(name[..prefix.Length], prefix);
 
     /// <summary>NTFS ignores final spaces and dots, and ":" introduces a stream of the same file.</summary>
-    private static bool IsNtfsEnd(ReadOnlySpan<byte> rest, bool orSeparator)
+    private static bool IsNtfsEnd(ReadOnlySpan<byte> rest)
     {
         rest = rest.TrimStart(" ."u8);
-        return rest.IsEmpty || rest[0] == ':' || (orSeparator && rest[0] == '\\');
+        return rest.IsEmpty || rest[0] is (byte)':' or (byte)'\\';
     }
 }

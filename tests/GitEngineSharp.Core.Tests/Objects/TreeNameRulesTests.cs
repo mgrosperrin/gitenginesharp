@@ -11,7 +11,7 @@ public class TreeNameRulesTests
         "git~1", "GIT~1", "git~1 ", "git~1.", "git~1:x", "git~2", ".gitx", ".git x", ".git\t", "a\\.git", "a\\..", "a\\git~1", "..\\x",
         "a\\.git\\b", "...", ".. ", ". ", ":x", ".git\u200c", ".g\u200cit", "\u200c.git", "\ufeff.git", ".\u202agit", ".\u206fgit", ".g\u200bit",
         ".git\u200c ", ".\u200c", "git\u200c~1", ".g\u0131t", ".gi\u212at", "a:b", "con", "a\\b", "a\\", "\\",
-        ".gitmodules", ".GITMODULES", ".gitmodules ", ".gitmodules:x", ".gitmod\u200cules", ".gitmodules\\x", "a\\.gitmodules",
+        ".gitmodules", ".GITMODULES", ".gitmodules ", ".gitmodules:x", ".gitmod\u200cules", "a\\.gitmodules",
         "gitmod~1", "gitmod~4", "gitmod~5", "gitmod~0", "GITMOD~1", "gitmod~1.", "gitmod~1x", "gitmo~10", "gi7eba", "gi7eba~1", "gi7eba~9",
         "gi7eba~0", "gi7eba~10", "gi7eba~1 ", "gi7eb~10", "gi7eb~1", "gi7eb~1x", "gi7e~123", "gi~12345", "g~123456", "~1234567", "~12345678",
         new('a', 4096),
@@ -55,4 +55,11 @@ public class TreeNameRulesTests
     [Fact]
     public void Names_that_are_too_long_are_refused() =>
         Assert.False(TreeNameRules.IsAllowed(new byte[4097].Select(_ => (byte)'a').ToArray(), GitFileMode.File));
+
+    // Git only refuses them on Windows, but a tree created elsewhere can be checked out there.
+    [Theory]
+    [InlineData(".gitmodules\\x")]
+    [InlineData("gitmod~1\\x")]
+    public void Windows_separators_are_considered_on_every_platform(string name) =>
+        Assert.False(TreeNameRules.IsAllowed(new GitPath(name).Bytes, GitFileMode.SymbolicLink));
 }
