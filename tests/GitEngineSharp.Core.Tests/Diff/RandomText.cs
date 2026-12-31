@@ -75,6 +75,37 @@ internal sealed class RandomText(int seed)
         return (Join(old, _random.Next(4) > 0), Join(Edit(@new, _random.Next(2), () => $"new{_random.Next(9)}"), _random.Next(4) > 0));
     }
 
+    /// <summary>A content and two edited versions, sometimes one from the other. Many places are equivalent.</summary>
+    public (byte[] Base, byte[] Ours, byte[] Theirs) CreateMergeOfLetters(bool endsWithLineFeed = false)
+    {
+        var letters = _random.Next(2, 20);
+        return CreateMerge(30, 5, endsWithLineFeed, () => $"{(char)('a' + _random.Next(letters))}");
+    }
+
+    /// <summary>A content and two edited versions, in which only a line kept from another version is the same as another one.</summary>
+    public (byte[] Base, byte[] Ours, byte[] Theirs) CreateMergeOfUniqueLines(string lineEnd = "", bool endsWithLineFeed = false)
+    {
+        var number = 0;
+        return CreateMerge(15, 3, endsWithLineFeed, () => $"line{number++}{lineEnd}");
+    }
+
+    /// <summary>A content and two versions whose changes are mostly of whitespace.</summary>
+    public (byte[] Base, byte[] Ours, byte[] Theirs) CreateMergeOfWhitespace()
+    {
+        var number = 0;
+        var lines = Enumerable.Range(0, _random.Next(1, 20)).Select(_ => CreateLine()).ToList();
+        return (Join(lines, true), CreateVersion(), CreateVersion());
+
+        string CreateLine() => $"a b{number++}";
+
+        byte[] CreateVersion() => Join(
+            Edit(
+                [.. lines.Select(l => _random.Next(4) == 0 ? l.Insert(_random.Next(l.Length + 1), _whitespace[_random.Next(_whitespace.Length)]) : l)],
+                _random.Next(3),
+                CreateLine),
+            true);
+    }
+
     public byte[] CreateLines(int count, int differentLines) =>
         Join([.. Enumerable.Range(0, count).Select(_ => $"{_random.Next(differentLines)}")], true);
 
@@ -87,6 +118,17 @@ internal sealed class RandomText(int seed)
 
     private static byte[] Join(IReadOnlyCollection<string> lines, bool endsWithLineFeed) =>
         DiffCorpus.Latin1(string.Join('\n', lines) + (endsWithLineFeed && lines.Count > 0 ? "\n" : ""));
+
+    private (byte[] Base, byte[] Ours, byte[] Theirs) CreateMerge(
+        int maxLines, int maxEdits, bool endsWithLineFeed, Func<string> createLine)
+    {
+        var lines = Enumerable.Range(0, _random.Next(maxLines)).Select(_ => createLine()).ToList();
+        var ours = Edit(lines, _random.Next(maxEdits), createLine);
+        var theirs = Edit(_random.Next(3) == 0 ? ours : lines, _random.Next(maxEdits), createLine);
+        return (Finish(lines), Finish(ours), Finish(theirs));
+
+        byte[] Finish(List<string> version) => Join(version, endsWithLineFeed || _random.Next(4) > 0);
+    }
 
     private void AddFunction(List<string> lines)
     {
