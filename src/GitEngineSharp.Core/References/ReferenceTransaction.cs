@@ -113,6 +113,7 @@ internal sealed class ReferenceTransaction(DiskRepository repository, DiskRefere
 
     private Change Create(ReferenceUpdate update)
     {
+        var file = GetFile(update.Name);
         if (update.NewValue is { } value)
         {
             if (value.Id is { } id && (id.IsNull || id.Algorithm != repository.Format.HashAlgorithm))
@@ -121,17 +122,12 @@ internal sealed class ReferenceTransaction(DiskRepository repository, DiskRefere
             }
 
             if (value.Target is { } target
-                && (ReferenceFile.Find(repository.Location, target) is null || (update.Name == Head && !target.Bytes.StartsWith("refs/"u8))))
+                && (ReferenceFile.Find(repository.Location, target) is null || (file.Name == Head && !target.Bytes.StartsWith("refs/"u8))))
             {
                 throw new ArgumentException("The target of a symbolic reference is not the name of a reference.", nameof(update));
             }
         }
-        else if (update.Name == Head && !update.FollowsSymbolic)
-        {
-            throw new ArgumentException("A repository cannot exist without \"HEAD\".", nameof(update));
-        }
 
-        var file = GetFile(update.Name);
         if (file.Name is "FETCH_HEAD" or "MERGE_HEAD")
         {
             throw new ArgumentException($"'{Show(update.Name)}' is not a reference: it can contain several IDs.", nameof(update));
@@ -148,6 +144,11 @@ internal sealed class ReferenceTransaction(DiskRepository repository, DiskRefere
     {
         var file = ReferenceFile.Find(repository.Location, name)
             ?? throw new ArgumentException($"'{Show(name)}' is not a valid name for a reference.", nameof(name));
+        if (!Directory.Exists(file.Directory))
+        {
+            throw new GitException($"The worktree of the reference '{Show(name)}' does not exist.");
+        }
+
         return file.CanExist ? file : throw new GitException($"Windows does not allow a file with the name of the reference '{Show(name)}'.");
     }
 
@@ -173,7 +174,7 @@ internal sealed class ReferenceTransaction(DiskRepository repository, DiskRefere
         }
 
         var isSymbolicUpdate = change.NewValue?.Target is not null;
-        if (change.Name == _branch && !isSymbolicUpdate && change.Through?.Name != Head)
+        if (change.Name == _branch && !isSymbolicUpdate && change.Through?.File != GetFile(Head))
         {
             Add(new Change(Head, GetFile(Head), null, change.Message) { Referent = change });
         }
@@ -201,6 +202,12 @@ internal sealed class ReferenceTransaction(DiskRepository repository, DiskRefere
             Add(change.Referent);
             PrepareLog(change);
             return;
+        }
+
+        // Only known now: a deletion through "HEAD" concerns its branch, unless it is detached.
+        if (change.IsDeletion && change.File.Name == Head)
+        {
+            throw new GitException($"'{Show(change.Name)}' cannot be deleted: a repository or a worktree cannot exist without \"HEAD\".");
         }
 
         change.OldId = value?.Resolve(store.Read);
@@ -324,7 +331,7 @@ internal sealed class ReferenceTransaction(DiskRepository repository, DiskRefere
         var timeout = repository.Configuration.GetInteger("core.packedRefsTimeout") ?? DefaultPackedTimeout;
         _packedLock = LockFile.Wait(path, timeout, cancellationToken);
         _packedLock.Content.Dispose();
-        var packed = store.Packed.Read();
+        var packed = store.Packed.Read(usesCache: false);
         if (!deleted.Exists(n => packed.Find(n) is not null))
         {
             return;

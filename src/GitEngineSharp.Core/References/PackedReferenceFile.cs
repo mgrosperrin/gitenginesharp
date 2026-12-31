@@ -18,16 +18,20 @@ internal sealed class PackedReferenceFile(RepositoryLocation location, GitHashAl
         Path.Join(location.CommonDirectory, "packed-refs") is var path && new FileInfo(path).LinkTarget is null ? path : RealPath.Resolve(path);
 
     /// <summary>Gives the current content.</summary>
+    /// <param name="usesCache">
+    /// Whether an unchanged length and date are enough to use what was already read. They are not before writing the file again, since a
+    /// reference would be lost if they were wrong.
+    /// </param>
     /// <exception cref="GitInvalidDataException">The file is invalid.</exception>
     /// <exception cref="IOException">The file cannot be read.</exception>
     /// <exception cref="UnauthorizedAccessException">The file cannot be read.</exception>
-    public PackedReferences Read()
+    public PackedReferences Read(bool usesCache = true)
     {
         var path = GetPath();
         try
         {
             var file = new FileInfo(path);
-            if (_snapshot is { IsReliable: true } snapshot && snapshot.Length == file.Length && snapshot.Date == file.LastWriteTimeUtc)
+            if (usesCache && _snapshot is { IsReliable: true } snapshot && snapshot.Length == file.Length && snapshot.Date == file.LastWriteTimeUtc)
             {
                 return snapshot.Content;
             }

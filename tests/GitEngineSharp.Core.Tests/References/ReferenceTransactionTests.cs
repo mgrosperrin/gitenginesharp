@@ -164,7 +164,7 @@ public sealed class ReferenceTransactionTests : IDisposable
             new("refs/heads/a", ReferenceValue.To("x y")),
             new("refs/heads/a", ReferenceValue.To(A)) { Message = "\0" },
             new("HEAD", ReferenceValue.To("ORIG_HEAD")),
-            new("HEAD", null) { FollowsSymbolic = false },
+            new("main-worktree/HEAD", ReferenceValue.To("ORIG_HEAD")),
         ];
         foreach (var update in refused)
         {
@@ -172,6 +172,69 @@ public sealed class ReferenceTransactionTests : IDisposable
         }
 
         Assert.Equal(state, _sample.GetState());
+    }
+
+    [Fact]
+    public void Head_cannot_be_deleted()
+    {
+        _sample.Git.Git("worktree", "add", "-q", "--detach", "../other");
+        CheckRefused("HEAD", followsSymbolic: false);
+        CheckRefused("main-worktree/HEAD", followsSymbolic: false);
+        CheckRefused("worktrees/other/HEAD", followsSymbolic: true);
+
+        _sample.Git.Git("checkout", "-q", "--detach");
+        CheckRefused("HEAD", followsSymbolic: true);
+        CheckRefused("main-worktree/HEAD", followsSymbolic: true);
+
+        // The target of "HEAD" is also checked in another worktree.
+        Assert.Throws<ArgumentException>(() => Update(new ReferenceUpdate("worktrees/other/HEAD", ReferenceValue.To("ORIG_HEAD"))));
+
+        void CheckRefused(string name, bool followsSymbolic)
+        {
+            var state = _sample.GetState();
+            Assert.Throws<GitException>(() => Update(new ReferenceUpdate(name, null) { FollowsSymbolic = followsSymbolic }));
+            Assert.Equal(state, _sample.GetState());
+        }
+    }
+
+    [Fact]
+    public void Branch_can_be_changed_through_the_full_name_of_head()
+    {
+        Update(new ReferenceUpdate("main-worktree/HEAD", ReferenceValue.To(A)) { Message = "m" });
+        Assert.Equal(A.ToString(), _sample.Git.Git("rev-parse", "refs/heads/main"));
+        Assert.Equal("m", _sample.Store.ReadLog("HEAD").First().Message);
+        CheckNoLock();
+    }
+
+    [Fact]
+    public void Missing_worktree_is_not_created()
+    {
+        foreach (var name in new[] { "worktrees/nope/HEAD", "worktrees/nope/refs/bisect/bad" })
+        {
+            Assert.Throws<GitException>(() => Update(new ReferenceUpdate(name, ReferenceValue.To(A))));
+        }
+
+        Assert.False(Directory.Exists(Path.Join(_sample.GitDirectory, "worktrees")));
+    }
+
+    [Fact]
+    public void Packed_references_are_read_again_before_they_are_rewritten()
+    {
+        var path = Path.Join(_sample.GitDirectory, "packed-refs");
+        var date = DateTime.UtcNow.AddHours(-1);
+        Write("x");
+        Assert.NotNull(_sample.Store.Find("refs/tags/x"));
+
+        // Neither the length nor the date shows the change.
+        Write("y");
+        Update(new ReferenceUpdate("refs/tags/d", null));
+        Assert.Equal($"{A} refs/tags/y\n", File.ReadAllText(path));
+
+        void Write(string name)
+        {
+            File.WriteAllText(path, $"{A} refs/tags/d\n{A} refs/tags/{name}\n");
+            File.SetLastWriteTimeUtc(path, date);
+        }
     }
 
     [Theory]
