@@ -26,6 +26,11 @@ internal static class EmptyDirectories
             {
                 // The errors differ according to the moment when the directory disappears. Those that have another cause will happen again.
             }
+            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows() && i < MaxAttempts)
+            {
+                // Windows refuses access to a directory that is being deleted, until all the programs have closed it.
+                Thread.Sleep(i * 5);
+            }
         }
     }
 
