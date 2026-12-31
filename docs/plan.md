@@ -70,6 +70,7 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 | Situation | Affected operations | Optional | If ignored |
 |---|---|---|---|
 | SSH, `git://` or remote-helper origin (URL evaluated after `insteadOf`, `pushInsteadOf` and `pushurl`) | Fetch, clone, push | No | |
+| Origin designated by a local path or `file://` | Fetch, clone, push | No | |
 | Git LFS (`filter=lfs`), even if LFS is not installed | Checkout, add, in-memory commit | **Yes** | Content is read and written as is: pointer on checkout, full file stored in Git on add |
 | Other external filter | Checkout, add | **Yes** | Content not transformed, even if the filter is declared as required |
 | Active hook that the operation should trigger | Commit, merge, rebase, checkout, push | **Yes** | Hook not run |
