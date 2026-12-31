@@ -16,14 +16,16 @@ internal abstract class ObjectSource(ObjectId id, GitObjectType type, long lengt
     /// <summary>Opens the content from its beginning.</summary>
     public abstract ValueTask<Stream> OpenAsync(CancellationToken cancellationToken);
 
-    public static ObjectSource FromObject(GitObject value) => new MemorySource(value);
+    public static ObjectSource FromObject(GitObject value) => new MemorySource(value.Id, value.Type, value.Content);
+
+    public static ObjectSource FromContent(ObjectId id, GitObjectType type, ReadOnlyMemory<byte> content) => new MemorySource(id, type, content);
 
     public static ObjectSource FromStream(ObjectId id, long length, Func<CancellationToken, ValueTask<Stream>> open) =>
         new StreamSource(id, length, open);
 
-    private sealed class MemorySource(GitObject value) : ObjectSource(value.Id, value.Type, value.Content.Length)
+    private sealed class MemorySource(ObjectId id, GitObjectType type, ReadOnlyMemory<byte> content) : ObjectSource(id, type, content.Length)
     {
-        public override ReadOnlyMemory<byte>? Memory => value.Content;
+        public override ReadOnlyMemory<byte>? Memory => content;
 
         public override ValueTask<Stream> OpenAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     }

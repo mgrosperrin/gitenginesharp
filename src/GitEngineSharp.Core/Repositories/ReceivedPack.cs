@@ -4,7 +4,7 @@ using GitEngineSharp.Packs;
 namespace GitEngineSharp.Repositories;
 
 /// <summary>A pack that was just received. Its objects can be read, but do not belong to the repository yet.</summary>
-internal sealed class ReceivedPack : IDisposable
+internal sealed class ReceivedPack : IReceivedPack
 {
     private readonly IPackStorage _storage;
     private readonly PackCache _cache;
@@ -28,6 +28,8 @@ internal sealed class ReceivedPack : IDisposable
     public IReadOnlyDictionary<ObjectId, PackEntry> Entries => _entries;
 
     public PackReader Reader { get; }
+
+    ReceivedPack IReceivedPack.Content => this;
 
     /// <summary>Forgets everything about the pack, including in the cache, which would keep it in memory.</summary>
     public void Dispose()

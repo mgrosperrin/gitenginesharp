@@ -1,17 +1,26 @@
 using GitEngineSharp.Diff;
+using GitEngineSharp.Features;
 using GitEngineSharp.History;
+using GitEngineSharp.Packs;
 using GitEngineSharp.References;
 using GitEngineSharp.Repositories;
 
 namespace GitEngineSharp;
 
 /// <summary>
-/// The objects and the references of a repository. For now, a repository only exists in memory: it comes from a server.
-/// Several threads can read it, even during a fetch: references only change at the end, when all that they need is there.
+/// The objects and the references of a repository, on the disk or in memory. Several threads can read it, even during a fetch: references
+/// only change at the end, when all that they need is there.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Reading is synchronous, since everything is local. The content of an object is always checked against its ID: when it is received,
 /// then when it is read.
+/// </para>
+/// <para>
+/// A repository on the disk is used as Git would use it: Git and other programs can use it at the same time, and their changes are visible
+/// at once, except those of the configuration, after <see cref="GitConfiguration.Reload"/>. The files of the repository can be unreadable:
+/// besides the exceptions of each method, reading can then give an <see cref="IOException"/> or an <see cref="UnauthorizedAccessException"/>.
+/// </para>
 /// </remarks>
 public sealed class GitRepository : IDisposable
 {
@@ -20,7 +29,13 @@ public sealed class GitRepository : IDisposable
     {
     }
 
-    internal GitRepository(IObjectStore objects) => Objects = objects;
+    internal GitRepository(IRepositoryObjects objects)
+        : this(objects, new MemoryReferenceStore(), null)
+    {
+    }
+
+    private GitRepository(IRepositoryObjects objects, IReferenceStore references, DiskRepository? disk) =>
+        (Objects, References, Disk) = (objects, references, disk);
 
     /// <summary>The hash algorithm of all the IDs of the repository.</summary>
     public GitHashAlgorithm HashAlgorithm => Objects.Algorithm;
@@ -37,12 +52,88 @@ public sealed class GitRepository : IDisposable
     /// <summary>The commits after which the history is truncated, in no particular order.</summary>
     public IReadOnlyCollection<ObjectId> ShallowCommitIds => Objects.Shallow;
 
-    internal IObjectStore Objects { get; }
+    /// <summary>The configuration of Git, with that of this repository, or null if the repository is in memory.</summary>
+    public GitConfiguration? Configuration => Disk?.Configuration;
 
-    internal IReferenceStore References { get; } = new MemoryReferenceStore();
+    /// <summary>The directory of the files that the user edits, or null if the repository is bare or in memory.</summary>
+    public string? WorkingDirectory => Disk?.WorkTree;
+
+    /// <summary>
+    /// The directory of the repository itself, usually ".git", or null if the repository is in memory. An additional worktree has its own
+    /// one, in that of the repository.
+    /// </summary>
+    public string? GitDirectory => Disk?.Location.GitDirectory;
+
+    /// <summary>
+    /// Whether the methods that follow the history can work: <see cref="GetHistory(ObjectId, GitHistoryOptions?, CancellationToken)"/>,
+    /// <see cref="CountHistory"/>, <see cref="FindMergeBases"/> and <see cref="FindNearestTag"/>. False if the repository replaces some
+    /// objects by others ("refs/replace/" or "info/grafts"), unless <see cref="GitRepositoryOptions.ReplacementReferences"/> is ignored.
+    /// </summary>
+    public bool IsHistorySupported
+    {
+        get
+        {
+            try
+            {
+                return CheckHistory().IsSupported;
+            }
+            catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
+            {
+                // The methods will give the same error.
+                return false;
+            }
+        }
+    }
+
+    internal IRepositoryObjects Objects { get; }
+
+    internal IReferenceStore References { get; }
+
+    /// <summary>The files of the repository, or null if it is in memory.</summary>
+    internal DiskRepository? Disk { get; }
+
+    /// <summary>What to do with features that are not supported.</summary>
+    internal GitRepositoryOptions Options => Disk?.Options ?? new GitRepositoryOptions();
 
     /// <summary>Allows one change at a time.</summary>
     internal SemaphoreSlim ChangeLock { get; } = new(1);
+
+    /// <summary>Opens a repository on the disk.</summary>
+    /// <param name="path">
+    /// The working directory, or the directory of the repository itself. Its parents are not searched: see <see cref="Find"/>.
+    /// </param>
+    /// <param name="options">What to do with features that are not supported, or null to fail.</param>
+    /// <returns>The repository, to dispose of after use.</returns>
+    /// <exception cref="GitFeatureNotSupportedException">The format of the repository is not supported.</exception>
+    /// <exception cref="GitException">
+    /// There is no repository, or it is invalid. It can also belong to another user: like Git, this is refused unless "safe.directory" allows
+    /// it, since its configuration could be hostile.
+    /// </exception>
+    /// <exception cref="IOException">A file cannot be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">A file cannot be read.</exception>
+    public static GitRepository Open(string path, GitRepositoryOptions? options = null) =>
+        Open(path, options, RepositoryEnvironment.Read(Environment.GetEnvironmentVariable));
+
+    /// <summary>Finds the repository that contains a directory, by searching this directory then its parents, like Git.</summary>
+    /// <param name="path">The directory.</param>
+    /// <returns>The path to give to <see cref="Open(string, GitRepositoryOptions?)"/>, or null if there is no repository.</returns>
+    /// <exception cref="GitException">
+    /// A ".git" file is invalid, or the configuration forbids using a bare repository that was not designated explicitly.
+    /// </exception>
+    /// <exception cref="IOException">A file cannot be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">A file cannot be read.</exception>
+    public static string? Find(string path) => DiskRepository.Find(path, RepositoryEnvironment.Read(Environment.GetEnvironmentVariable));
+
+    /// <summary>Creates an empty repository on the disk, like "git init", and opens it.</summary>
+    /// <param name="path">The working directory, or the directory of the repository if it is bare. It is created if necessary.</param>
+    /// <param name="options">What to create, or null for the default choices of Git.</param>
+    /// <returns>The repository, to dispose of after use.</returns>
+    /// <exception cref="ArgumentException">The name of the first branch is invalid.</exception>
+    /// <exception cref="GitException">There is already a repository, or the configuration asks for something that is not supported.</exception>
+    /// <exception cref="IOException">A file cannot be written.</exception>
+    /// <exception cref="UnauthorizedAccessException">A file cannot be written.</exception>
+    public static GitRepository Create(string path, GitRepositoryCreationOptions? options = null) =>
+        Create(path, options ?? new GitRepositoryCreationOptions(), RepositoryEnvironment.Read(Environment.GetEnvironmentVariable));
 
     /// <summary>Finds a reference.</summary>
     /// <param name="name">The full name, such as "refs/heads/main" or "HEAD".</param>
@@ -118,6 +209,7 @@ public sealed class GitRepository : IDisposable
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The commits. They are read during the enumeration, which can be stopped at any time.</returns>
     /// <exception cref="ArgumentException">A path is invalid.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">The repository replaces objects: see <see cref="IsHistorySupported"/>.</exception>
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
     /// <exception cref="GitTruncatedHistoryException">During the enumeration: the history is truncated, and more of it is needed.</exception>
     /// <exception cref="GitException">An ID does not designate a commit, or a commit is corrupted.</exception>
@@ -130,12 +222,14 @@ public sealed class GitRepository : IDisposable
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The commits. They are read during the enumeration, which can be stopped at any time.</returns>
     /// <exception cref="ArgumentException">A path is invalid.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">The repository replaces objects: see <see cref="IsHistorySupported"/>.</exception>
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
     /// <exception cref="GitTruncatedHistoryException">During the enumeration: the history is truncated, and more of it is needed.</exception>
     /// <exception cref="GitException">An ID does not designate a commit, or a commit is corrupted.</exception>
     public IEnumerable<GitCommit> GetHistory(
         IEnumerable<ObjectId> tipIds, GitHistoryOptions? options = null, CancellationToken cancellationToken = default)
     {
+        CheckHistory().ThrowIfUnsupported();
         ArgumentNullException.ThrowIfNull(tipIds);
         options ??= new GitHistoryOptions();
         var tips = tipIds.ToList();
@@ -159,11 +253,13 @@ public sealed class GitRepository : IDisposable
     /// <param name="secondId">Another one.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The commits, the most recent first. There are several after crossed merges, and none for unrelated histories.</returns>
+    /// <exception cref="GitFeatureNotSupportedException">The repository replaces objects: see <see cref="IsHistorySupported"/>.</exception>
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
     /// <exception cref="GitTruncatedHistoryException">The history is truncated, and what is missing could change the result.</exception>
     /// <exception cref="GitException">An ID does not designate a commit, or a commit is corrupted.</exception>
     public IReadOnlyList<ObjectId> FindMergeBases(ObjectId firstId, ObjectId secondId, CancellationToken cancellationToken = default)
     {
+        CheckHistory().ThrowIfUnsupported();
         var graph = new CommitGraph(Objects);
         return MergeBaseFinder.Find(
             graph, graph.Resolve(firstId, cancellationToken), graph.Resolve(secondId, cancellationToken), cancellationToken);
@@ -178,11 +274,15 @@ public sealed class GitRepository : IDisposable
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The number of commits.</returns>
     /// <exception cref="ArgumentException">A path is invalid.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">The repository replaces objects: see <see cref="IsHistorySupported"/>.</exception>
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
     /// <exception cref="GitTruncatedHistoryException">The history is truncated, and what is missing could change the number.</exception>
     /// <exception cref="GitException">An ID does not designate a commit, or a commit is corrupted.</exception>
-    public int CountHistory(ObjectId tipId, GitHistoryOptions? options = null, CancellationToken cancellationToken = default) =>
-        new HistoryWalker(new CommitGraph(Objects), [tipId], options ?? new GitHistoryOptions(), cancellationToken).Walk(cancellationToken).Count();
+    public int CountHistory(ObjectId tipId, GitHistoryOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        CheckHistory().ThrowIfUnsupported();
+        return new HistoryWalker(new CommitGraph(Objects), [tipId], options ?? new GitHistoryOptions(), cancellationToken).Walk(cancellationToken).Count();
+    }
 
     /// <summary>Finds the nearest tag in the history of a commit, and the number of commits since this tag, like "git describe".</summary>
     /// <param name="commitId">A commit or an annotated tag.</param>
@@ -193,11 +293,13 @@ public sealed class GitRepository : IDisposable
     /// As in Git, only the ten most recent commits that have a tag are compared. The distance is exact, and thus that of
     /// "git rev-list --count". "git describe" can give a larger one if commits have the same date or a wrong one.
     /// </remarks>
+    /// <exception cref="GitFeatureNotSupportedException">The repository replaces objects: see <see cref="IsHistorySupported"/>.</exception>
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
     /// <exception cref="GitTruncatedHistoryException">The history is truncated, and what is missing could change the result.</exception>
     /// <exception cref="GitException">The ID does not designate a commit, or an object is corrupted.</exception>
     public GitNearestTag? FindNearestTag(ObjectId commitId, GitNearestTagOptions? options = null, CancellationToken cancellationToken = default)
     {
+        CheckHistory().ThrowIfUnsupported();
         var graph = new CommitGraph(Objects);
         return NearestTagFinder.Find(
             this, graph, graph.Resolve(commitId, cancellationToken), options ?? new GitNearestTagOptions(), cancellationToken);
@@ -236,7 +338,7 @@ public sealed class GitRepository : IDisposable
         return new GitFileChanges(detector.Detect(changes, cancellationToken), detector.IsLimited);
     }
 
-    /// <summary>Releases the memory. The repository must no longer be used.</summary>
+    /// <summary>Closes the files and releases the memory. The repository must no longer be used.</summary>
     public void Dispose()
     {
         Objects.Dispose();
@@ -266,6 +368,34 @@ public sealed class GitRepository : IDisposable
 
         // It is read even if the two trees are the same, so that an invalid ID is always an error.
         return ReadTree(tree, cancellationToken).Id;
+    }
+
+    internal static GitRepository Open(string path, GitRepositoryOptions? options, RepositoryEnvironment environment)
+    {
+        var disk = DiskRepository.Open(path, options ?? new GitRepositoryOptions(), environment);
+        var references = new DiskReferenceStore(disk);
+        return new GitRepository(
+            new DiskObjectStore(disk.Location.CommonDirectory, disk.Format.HashAlgorithm, DiskObjectOptions.Read(disk.Configuration), PackLimits.Default),
+            references,
+            disk);
+    }
+
+    internal static GitRepository Create(string path, GitRepositoryCreationOptions options, RepositoryEnvironment environment)
+    {
+        RepositoryCreator.Create(path, options.IsBare, options.FirstBranch, options.HashAlgorithm, environment);
+        return Open(path, options.RepositoryOptions, environment);
+    }
+
+    /// <summary>Checks whether Git would follow another history than that of the objects.</summary>
+    private OperationSupport CheckHistory()
+    {
+        var support = new OperationSupport(Options);
+        if (Disk is not null && Replacements.Find(Disk, References) is { } place)
+        {
+            support.Require(GitFeature.ReplacementReferences, place);
+        }
+
+        return support;
     }
 
     private ReadOnlyMemory<byte> Read(ObjectId id, GitObjectType type, CancellationToken cancellationToken)

@@ -28,6 +28,13 @@ internal static class RemoteUrls
         return rewritten.Count > 0 ? rewritten : GetFetchUrls(configuration, remote);
     }
 
+    /// <summary>Whether Git would replace a URL that is given to it directly, instead of the name of a remote.</summary>
+    public static bool IsRewritten(GitConfiguration configuration, string url, bool isPush)
+    {
+        var rewritten = isPush ? Rewrite(url, GetRules(configuration, "pushinsteadof")) : null;
+        return (rewritten ?? Rewrite(url, GetRules(configuration, "insteadof")) ?? url) != url;
+    }
+
     private static List<string> GetList(GitConfiguration configuration, string remote, string name)
     {
         var values = new List<string>();

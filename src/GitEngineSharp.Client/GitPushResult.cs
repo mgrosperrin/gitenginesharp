@@ -25,4 +25,12 @@ public sealed class GitPushResult
 
     /// <summary>What the server said for humans, line by line, such as the output of its hooks. Safe to show.</summary>
     public IReadOnlyList<string> ServerMessages { get; }
+
+    /// <summary>
+    /// Why the local reference that follows the branch, such as "refs/remotes/origin/main", could not be changed after the push of a
+    /// repository, or null. The next fetch will change it.
+    /// </summary>
+    public string? TrackingFailure { get; private init; }
+
+    internal GitPushResult WithTrackingFailure(string? reason) => new(Status, TargetId, Reason, ServerMessages) { TrackingFailure = reason };
 }

@@ -72,4 +72,27 @@ internal static class ReadmeExample
 
         // </compare>
     }
+
+    public static async Task CloneToDiskAsync(GitRemote remote, string path, string token, CancellationToken cancellationToken)
+    {
+        // <disk>
+        using var local = await remote.CloneAsync(path, new GitCloneOptions { WithoutFiles = true }, cancellationToken);
+        using var origin = GitRemote.Open(local, "origin", GitCredentials.Basic("ada", token));
+        // </disk>
+    }
+
+    public static async Task SynchronizeAsync(GitRepository local, GitRemote origin, CancellationToken cancellationToken)
+    {
+        // <synchronize>
+        if (origin.IsFetchSupported)
+        {
+            var fetched = await origin.FetchAsync(local, cancellationToken: cancellationToken);
+            Console.WriteLine($"{fetched.Updates.Count} references");
+        }
+
+        var pushed = await origin.PushAsync(local, "main", new GitPushOptions { RemoteBranchName = "copy-of-main" }, cancellationToken);
+        Console.WriteLine($"{pushed.Status} {pushed.Reason}");
+
+        // </synchronize>
+    }
 }

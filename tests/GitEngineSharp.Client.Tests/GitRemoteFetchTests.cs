@@ -19,7 +19,7 @@ public class GitRemoteFetchTests
     [MemberData(nameof(Servers))]
     public async Task Clone_is_the_same_as_that_of_Git(int version, GitHashAlgorithm algorithm)
     {
-        await using var server = await Server.StartAsync(version, algorithm);
+        await using var server = await FetchServer.StartAsync(version, algorithm);
         using var clone = await server.Remote.CloneAsync(cancellationToken: Cancellation);
 
         Assert.Equal(algorithm, clone.HashAlgorithm);
@@ -52,7 +52,7 @@ public class GitRemoteFetchTests
     [MemberData(nameof(Servers))]
     public async Task Fetch_only_receives_what_is_missing(int version, GitHashAlgorithm algorithm)
     {
-        await using var server = await Server.StartAsync(version, algorithm);
+        await using var server = await FetchServer.StartAsync(version, algorithm);
         using var clone = await server.Remote.CloneAsync(cancellationToken: Cancellation);
         var before = clone.FindReference("refs/remotes/origin/main")!.TargetId!.Value;
         Assert.Equal(0, (await server.Remote.FetchAsync(clone, cancellationToken: Cancellation)).ReceivedObjectCount);
@@ -86,7 +86,7 @@ public class GitRemoteFetchTests
     [MemberData(nameof(Servers))]
     public async Task Rewritten_branch_only_costs_its_new_commits(int version, GitHashAlgorithm algorithm)
     {
-        await using var server = await Server.StartAsync(version, algorithm);
+        await using var server = await FetchServer.StartAsync(version, algorithm);
         server.Commit("main", 40);
         using var clone = await server.Remote.CloneAsync(new GitFetchOptions { Branches = ["main"], Tags = GitTagFetchMode.None }, Cancellation);
 
@@ -107,7 +107,7 @@ public class GitRemoteFetchTests
     [InlineData(2)]
     public async Task Old_common_tag_does_not_make_the_server_send_more(int version)
     {
-        await using var server = await Server.StartAsync(version);
+        await using var server = await FetchServer.StartAsync(version);
         server.Commit("main", 60, randomLength: 10_000);
         server.Repository.Git("tag", "old", "main~58");
         using var clone = await server.Remote.CloneAsync(cancellationToken: Cancellation);
@@ -126,7 +126,7 @@ public class GitRemoteFetchTests
     [Fact]
     public async Task Failure_of_the_tags_cancels_everything()
     {
-        await using var server = await Server.StartAsync(version: 0);
+        await using var server = await FetchServer.StartAsync(version: 0);
         using var clone = await server.Remote.CloneAsync(new GitFetchOptions { Branches = ["other"], Tags = GitTagFetchMode.None }, Cancellation);
         server.Commit("main", 1);
         server.Repository.Git("tag", "-a", "-m", "m", "v2", "main~1");
@@ -150,7 +150,7 @@ public class GitRemoteFetchTests
     [MemberData(nameof(Servers))]
     public async Task Depth_is_respected_then_changed(int version, GitHashAlgorithm algorithm)
     {
-        await using var server = await Server.StartAsync(version, algorithm);
+        await using var server = await FetchServer.StartAsync(version, algorithm);
         using var clone = await server.Remote.CloneAsync(new GitFetchOptions { Branches = ["main"], Depth = 1 }, Cancellation);
 
         Assert.True(clone.IsShallow);
@@ -179,7 +179,7 @@ public class GitRemoteFetchTests
     [InlineData(2)]
     public async Task Truncated_history_of_the_server_is_never_hidden(int version)
     {
-        await using var server = await Server.StartAsync(version);
+        await using var server = await FetchServer.StartAsync(version);
         using var complete = await server.Remote.CloneAsync(new GitFetchOptions { Branches = ["other"] }, Cancellation);
         server.Repository.Git("tag", "-d", "v1");
         File.WriteAllText(Path.Combine(server.Repository.Path, ".git", "shallow"), $"{server.Resolve("main~1")}\n");
@@ -199,7 +199,7 @@ public class GitRemoteFetchTests
     [Fact]
     public async Task Branches_and_tags_can_be_chosen()
     {
-        await using var server = await Server.StartAsync();
+        await using var server = await FetchServer.StartAsync();
         using var clone = await server.Remote.CloneAsync(
             new GitFetchOptions { Branches = ["other"], Tags = GitTagFetchMode.None, RemoteName = "server" }, Cancellation);
 
@@ -216,7 +216,7 @@ public class GitRemoteFetchTests
     [Fact]
     public async Task Conflicts_are_reported_and_old_branches_forgotten_on_request()
     {
-        await using var server = await Server.StartAsync();
+        await using var server = await FetchServer.StartAsync();
         using var clone = await server.Remote.CloneAsync(cancellationToken: Cancellation);
         var tag = server.Resolve("v1");
         server.Repository.Git("tag", "-f", "v1", "main");
@@ -238,7 +238,7 @@ public class GitRemoteFetchTests
     [MemberData(nameof(Servers))]
     public async Task Empty_or_detached_servers_can_be_cloned(int version, GitHashAlgorithm algorithm)
     {
-        await using var server = await Server.StartAsync(version, algorithm, commits: 0);
+        await using var server = await FetchServer.StartAsync(version, algorithm, commits: 0);
         using (var clone = await server.Remote.CloneAsync(cancellationToken: Cancellation))
         {
             Assert.Equal(algorithm, clone.HashAlgorithm);
@@ -301,7 +301,7 @@ public class GitRemoteFetchTests
     [Fact]
     public async Task Pack_that_is_too_large_is_refused()
     {
-        await using var server = await Server.StartAsync();
+        await using var server = await FetchServer.StartAsync();
 
         var error = await Assert.ThrowsAsync<GitInvalidDataException>(
             () => server.Remote.CloneAsync(new GitFetchOptions { MaxPackLength = 1000 }, Cancellation));
@@ -326,7 +326,7 @@ public class GitRemoteFetchTests
     [Fact]
     public async Task Missing_objects_and_wrong_types_are_errors()
     {
-        await using var server = await Server.StartAsync();
+        await using var server = await FetchServer.StartAsync();
         using var clone = await server.Remote.CloneAsync(cancellationToken: Cancellation);
         var (commit, missing) = (clone.Head.TargetId!.Value, ObjectId.Parse(new string('1', 40)));
 
@@ -361,108 +361,4 @@ public class GitRemoteFetchTests
 
         static string Packet(string text) => (text.Length + 4).ToString("x4", CultureInfo.InvariantCulture) + text;
     });
-
-    /// <summary>A repository with two branches, "main" and "other", and an annotated tag, behind an HTTPS server.</summary>
-    private sealed class Server : IAsyncDisposable
-    {
-        private TestServer _server = null!;
-        private HttpClient _client = null!;
-        private int _count;
-        private int _uploadCount;
-
-        /// <summary>The size of all the answers.</summary>
-        public long SentLength { get; private set; }
-
-        /// <summary>How many packs or negotiations are accepted before the server fails.</summary>
-        public int MaxUploadCount
-        {
-            get;
-            set
-            {
-                (field, _uploadCount) = (value, 0);
-            }
-        } = int.MaxValue;
-
-        public required TestRepository Repository { get; init; }
-
-        public GitRemote Remote { get; private set; } = null!;
-
-        public static async Task<Server> StartAsync(int version = 2, GitHashAlgorithm algorithm = GitHashAlgorithm.Sha1, int commits = 5)
-        {
-            var result = new Server { Repository = new TestRepository(algorithm) };
-            var serve = GitHttpBackend.Serve(result.Repository);
-            result._server = await TestServer.StartAsync(async context =>
-            {
-                if (context.Request.Method == "POST" && ++result._uploadCount > result.MaxUploadCount)
-                {
-                    context.Response.StatusCode = 500;
-                    return;
-                }
-
-                if (version < 2)
-                {
-                    context.Request.Headers.Remove("Git-Protocol");
-                }
-
-                var output = context.Response.Body;
-                using var response = new MemoryStream();
-                context.Response.Body = response;
-                await serve(context);
-                context.Response.Body = output;
-                result.SentLength += response.Length;
-                await output.WriteAsync(response.ToArray());
-            });
-            result._client = TestServer.CreateClient();
-            result.Remote = new GitRemote(
-                new Uri(result._server.Uri, "repo").ToString(), httpOptions: new GitHttpOptions { HttpClient = result._client });
-            if (commits > 0)
-            {
-                result.Commit("main", commits);
-                result.Repository.Git("tag", "-a", "-m", "m", "v1", "main~3");
-                result.Repository.Git("branch", "other", "main~2");
-            }
-
-            return result;
-        }
-
-        /// <summary>Adds commits to the current branch. Each one changes two of the four objects under the root.</summary>
-        public void Commit(string branch, int count, int randomLength = 0)
-        {
-            Assert.Equal(branch, _count == 0 ? "main" : Repository.Git("rev-parse", "--abbrev-ref", "HEAD"));
-            for (var i = 0; i < count; i++)
-            {
-                _count++;
-                Directory.CreateDirectory(Path.Combine(Repository.Path, "directory"));
-                File.AppendAllText(Path.Combine(Repository.Path, "file"), string.Concat(Enumerable.Range(0, 50).Select(l => $"line {_count} {l}\n")));
-                var random = new byte[randomLength];
-                new Random(_count).NextBytes(random);
-                File.WriteAllText(Path.Combine(Repository.Path, "directory", $"{_count % 3}"), $"{_count}{Convert.ToBase64String(random)}");
-                Repository.Environment["GIT_COMMITTER_DATE"] = $"{1700000000 + (_count * 100)} +0000";
-                Repository.Git("add", ".");
-                Repository.Git("commit", "-q", "-m", $"commit {_count}");
-            }
-        }
-
-        public ObjectId Resolve(string revision) => ObjectId.Parse(Repository.Git("rev-parse", revision));
-
-        public int Count(params string[] revisions) => Repository.Git(["rev-list", "--objects", .. revisions]).Split('\n').Length;
-
-        public void AssertSameAsGitClone(GitRepository clone)
-        {
-            var path = Path.Combine(Repository.Root, "clone");
-            Repository.Git("clone", "-q", "--no-checkout", $"file://{Repository.Path}", path);
-            var expected = Repository.Git("-C", path, "for-each-ref", "--format=%(refname) %(objectname) %(symref)").Split('\n').Select(l => l.Trim());
-            var actual = clone.GetReferences("refs/").Select(r => $"{r.Name} {r.TargetId} {r.SymbolicTarget}".Trim());
-            Assert.Equal(expected, actual);
-            Assert.Equal(Repository.Git("-C", path, "symbolic-ref", "HEAD"), clone.Head.SymbolicTarget.ToString());
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            Remote.Dispose();
-            _client.Dispose();
-            await _server.DisposeAsync();
-            Repository.Dispose();
-        }
-    }
 }
