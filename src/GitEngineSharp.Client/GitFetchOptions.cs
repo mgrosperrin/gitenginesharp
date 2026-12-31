@@ -1,0 +1,33 @@
+namespace GitEngineSharp;
+
+/// <summary>What to retrieve from a server.</summary>
+public sealed class GitFetchOptions
+{
+    /// <summary>A <see cref="Depth"/> that retrieves all the history, even if it was truncated before.</summary>
+    public const int UnlimitedDepth = int.MaxValue;
+
+    /// <summary>The short names of the branches, such as "main", or null for all of them.</summary>
+    public IReadOnlyCollection<string>? Branches { get; init; }
+
+    /// <summary>
+    /// How many commits to have from the tip of each branch, or null to have all the history. A repository whose history is already
+    /// truncated keeps its limits if this is null: see <see cref="UnlimitedDepth"/>.
+    /// </summary>
+    public int? Depth { get; init; }
+
+    /// <summary>Which tags to retrieve.</summary>
+    public GitTagFetchMode Tags { get; init; }
+
+    /// <summary>
+    /// Whether to forget the branches that no longer exist on the server. Without effect if <see cref="Branches"/> is used.
+    /// </summary>
+    public bool Prune { get; init; }
+
+    /// <summary>The name of the server, under which its branches are stored: "refs/remotes/origin/main".</summary>
+    public string RemoteName { get; init; } = "origin";
+
+    /// <summary>
+    /// The largest pack to accept, in bytes: 2 GB by default. It is held in memory, and its index needs more memory.
+    /// </summary>
+    public long MaxPackLength { get; init; } = 2L * 1024 * 1024 * 1024;
+}

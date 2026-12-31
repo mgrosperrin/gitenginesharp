@@ -9,7 +9,8 @@ namespace GitEngineSharp.Packs;
 /// The total of the contents that are kept because they will be used again. Beyond it, some are dropped, then rebuilt when needed.
 /// </param>
 /// <param name="MaxTotalLength">The total size of all that is rebuilt, which also bounds the time.</param>
-internal sealed record PackLimits(long MaxContentLength, long MaxHeldLength, long MaxTotalLength)
+/// <param name="MaxPackLength">The size of the pack that is received, before the bases that it lacks are added.</param>
+internal sealed record PackLimits(long MaxContentLength, long MaxHeldLength, long MaxTotalLength, long MaxPackLength = long.MaxValue)
 {
     /// <summary>The largest depth that Git itself can write. The time to read an object grows with it.</summary>
     public const int MaxDepth = 4095;

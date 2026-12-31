@@ -1,5 +1,6 @@
 using System.Net;
 using GitEngineSharp.Features;
+using GitEngineSharp.Fetching;
 using GitEngineSharp.Http;
 using GitEngineSharp.Objects;
 using GitEngineSharp.Protocol;
@@ -58,6 +59,12 @@ public sealed class GitRemote : IDisposable
 
     /// <summary>Whether <see cref="PushAsync"/> can work with this URL. If false, it always fails. No network access.</summary>
     public bool IsPushSupported => _transportSupport.IsSupported;
+
+    /// <summary>Whether <see cref="CloneAsync"/> can work with this URL. If false, it always fails. No network access.</summary>
+    public bool IsCloneSupported => _transportSupport.IsSupported;
+
+    /// <summary>Whether <see cref="FetchAsync"/> can work with this URL. If false, it always fails. No network access.</summary>
+    public bool IsFetchSupported => _transportSupport.IsSupported;
 
     /// <summary>Reads the state of a branch, in order to push to it. The credentials must allow pushing.</summary>
     /// <param name="branchName">The short name of the branch, such as "main". It does not need to exist.</param>
@@ -140,8 +147,97 @@ public sealed class GitRemote : IDisposable
             : result;
     }
 
+    /// <summary>Retrieves the repository in memory, without writing anything to disk.</summary>
+    /// <param name="options">What to retrieve, or null for all the branches and tags, with all their history.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>
+    /// The repository, with the same references as after "git clone": the branches of the server are under "refs/remotes/origin/", and
+    /// "HEAD" is the first requested branch, or the default one. An empty server gives an empty repository.
+    /// </returns>
+    /// <exception cref="ArgumentException">An option is invalid.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">The transport is not supported.</exception>
+    /// <exception cref="GitException">
+    /// The server refused the request, gave an invalid or incomplete answer, or does not have a requested branch.
+    /// </exception>
+    /// <exception cref="HttpRequestException">The server could not be reached.</exception>
+    /// <exception cref="IOException">The connection was lost during the answer.</exception>
+    public async Task<GitRepository> CloneAsync(GitFetchOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        _transportSupport.ThrowIfUnsupported();
+        options ??= new GitFetchOptions();
+        Fetcher.Validate(options);
+        GitRepository? repository = null;
+        try
+        {
+            await OpenFetchAsync(
+                async session =>
+                {
+                    repository = new GitRepository(session.Algorithm);
+                    return await new Fetcher(session, repository, options, isClone: true).RunAsync(cancellationToken).ConfigureAwait(false);
+                },
+                cancellationToken).ConfigureAwait(false);
+            return repository!;
+        }
+        catch
+        {
+            repository?.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Retrieves what a repository lacks. Only "refs/remotes/" and "refs/tags/" change: the local branches stay as they are.
+    /// </summary>
+    /// <param name="repository">The repository. If the method fails, its references are unchanged.</param>
+    /// <param name="options">What to retrieve, or null for all the branches, with their tags.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>What has changed. A reference can be rejected: see <see cref="GitReferenceUpdateStatus.Rejected"/>.</returns>
+    /// <exception cref="ArgumentException">An option is invalid.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">The transport is not supported.</exception>
+    /// <exception cref="GitException">
+    /// The server refused the request, gave an invalid or incomplete answer, does not have a requested branch or uses another hash
+    /// algorithm.
+    /// </exception>
+    /// <exception cref="HttpRequestException">The server could not be reached.</exception>
+    /// <exception cref="IOException">The connection was lost during the answer.</exception>
+    public async Task<GitFetchResult> FetchAsync(
+        GitRepository repository, GitFetchOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        _transportSupport.ThrowIfUnsupported();
+        ArgumentNullException.ThrowIfNull(repository);
+        options ??= new GitFetchOptions();
+        Fetcher.Validate(options);
+        await repository.ChangeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await OpenFetchAsync(
+                session => new Fetcher(session, repository, options, isClone: false).RunAsync(cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            repository.ChangeLock.Release();
+        }
+    }
+
     /// <summary>Closes the connections, except those of an <see cref="HttpClient"/> supplied by the application.</summary>
     public void Dispose() => (_transport as IDisposable)?.Dispose();
+
+    private async ValueTask<GitFetchResult> OpenFetchAsync(
+        Func<FetchSession, ValueTask<GitFetchResult>> fetch, CancellationToken cancellationToken)
+    {
+        await using var connection = await _transport!.ConnectAsync(GitService.UploadPack, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var session = await FetchSession.OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+            var result = await fetch(session).ConfigureAwait(false);
+            return new GitFetchResult(result.Updates, result.ReceivedObjectCount, [.. result.ServerMessages.Select(Redact)]);
+        }
+        catch (Exception e) when (_credentials?.IsShownBy(e) == true)
+        {
+            throw _credentials.Redact(e);
+        }
+    }
 
     /// <summary>
     /// Finds out whether the push was refused because someone else changed the branch at the same moment. The reason that

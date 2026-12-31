@@ -1,0 +1,70 @@
+using System.Collections.Concurrent;
+using System.IO.Pipelines;
+using GitEngineSharp.Packs;
+
+namespace GitEngineSharp.Repositories;
+
+/// <summary>
+/// The objects of an in-memory repository. All that an object needs is there too, except the parents of the commits of
+/// <see cref="Shallow"/>. Reading is possible from several threads, even while a pack is added.
+/// </summary>
+internal sealed class MemoryObjectStore(GitHashAlgorithm algorithm) : IDisposable
+{
+    /// <summary>As in Git by default.</summary>
+    private const long CacheLength = 96 * 1024 * 1024;
+
+    private readonly PackCache _cache = new(CacheLength);
+    private readonly ConcurrentDictionary<ObjectId, Location> _locations = [];
+    private readonly ConcurrentBag<PackReader> _readers = [];
+    private volatile IReadOnlySet<ObjectId> _shallow = new HashSet<ObjectId>();
+
+    public GitHashAlgorithm Algorithm { get; } = algorithm;
+
+    /// <summary>The commits whose parents are treated as if they did not exist. Replaced as a whole, never changed.</summary>
+    public IReadOnlySet<ObjectId> Shallow => _shallow;
+
+    /// <summary>The type of an object, or null if it is not there.</summary>
+    public GitObjectType? FindType(ObjectId id) => _locations.TryGetValue(id, out var location) ? location.Type : null;
+
+    /// <summary>Reads an object, or returns null if it is not there.</summary>
+    public PackObject? Read(ObjectId id, CancellationToken cancellationToken) =>
+        _locations.TryGetValue(id, out var location) ? location.Reader.Read(location.Offset, cancellationToken) : null;
+
+    /// <summary>Receives a pack, without making its objects available yet.</summary>
+    public async ValueTask<MemoryPack> ReceiveAsync(PipeReader input, PackLimits limits, CancellationToken cancellationToken)
+    {
+        var storage = new MemoryPackStorage();
+        var (entries, _) = await PackIndexer.ReadAsync(
+            input, storage, Algorithm, (id, token) => ValueTask.FromResult(Read(id, token)), limits, cancellationToken).ConfigureAwait(false);
+        return new MemoryPack(storage, Algorithm, entries, limits, _cache);
+    }
+
+    /// <summary>Makes objects of a pack available, and changes the limits of the history.</summary>
+    /// <param name="pack">The pack, or null if only the limits change.</param>
+    /// <param name="ids">The objects whose dependencies were checked. The others stay unknown.</param>
+    /// <param name="shallow">The new value of <see cref="Shallow"/>.</param>
+    public void Add(MemoryPack? pack, IEnumerable<ObjectId> ids, IReadOnlySet<ObjectId> shallow)
+    {
+        if (pack is not null)
+        {
+            _readers.Add(pack.Reader);
+            foreach (var id in ids)
+            {
+                var entry = pack.Entries[id];
+                _locations.TryAdd(id, new Location(pack.Reader, entry.Offset, entry.Type));
+            }
+        }
+
+        _shallow = shallow;
+    }
+
+    public void Dispose()
+    {
+        while (_readers.TryTake(out var reader))
+        {
+            reader.Dispose();
+        }
+    }
+
+    private sealed record Location(PackReader Reader, long Offset, GitObjectType Type);
+}

@@ -1,0 +1,28 @@
+using System.Runtime.InteropServices;
+using GitEngineSharp.Packs;
+
+namespace GitEngineSharp.Repositories;
+
+/// <summary>A pack that was received in memory.</summary>
+internal sealed class MemoryPack
+{
+    private readonly Dictionary<ObjectId, PackEntry> _entries;
+
+    public MemoryPack(
+        MemoryPackStorage storage, GitHashAlgorithm algorithm, IReadOnlyList<PackEntry> entries, PackLimits limits, PackCache cache)
+    {
+        _entries = new Dictionary<ObjectId, PackEntry>(entries.Count);
+        foreach (var entry in entries)
+        {
+            ref var chosen = ref CollectionsMarshal.GetValueRefOrAddDefault(_entries, entry.Id, out var exists);
+            chosen = exists && chosen.Rank <= entry.Rank ? chosen : entry;
+        }
+
+        Reader = new PackReader(storage, algorithm, id => _entries.TryGetValue(id, out var entry) ? entry.Offset : null, limits, cache);
+    }
+
+    /// <summary>The objects, whose dependencies are not checked.</summary>
+    public IReadOnlyDictionary<ObjectId, PackEntry> Entries => _entries;
+
+    public PackReader Reader { get; }
+}

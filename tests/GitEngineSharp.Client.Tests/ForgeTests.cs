@@ -14,7 +14,7 @@ public class ForgeTests
     [Theory(Explicit = true)]
     [InlineData("GITHUB_TEST")]
     [InlineData("AZURE_TEST")]
-    public async Task Two_successive_versions_are_published(string prefix)
+    public async Task Versions_are_published_then_retrieved(string prefix)
     {
         using var remote = new GitRemote(GetSetting(prefix + "_URL"), GitCredentials.Basic("token", GetSetting(prefix + "_TOKEN")));
 
@@ -28,6 +28,22 @@ public class ForgeTests
         // The state that was read first is out of date.
         var (commit, tree) = CreateVersion(before, "late");
         Assert.Equal(GitPushStatus.BranchMoved, (await remote.PushAsync(commit, tree, before, Cancellation)).Status);
+
+        // What was published can be retrieved, first without its history.
+        var options = new GitFetchOptions { Branches = ["gitenginesharp-tests"], Depth = 1 };
+        using var clone = await remote.CloneAsync(options, Cancellation);
+        var last = clone.ReadCommit(clone.Head.TargetId!.Value, Cancellation);
+        Assert.True(clone.IsShallow);
+        Assert.Contains("second", last.Message, StringComparison.Ordinal);
+
+        // A fetch only receives the new commit, its two trees and its two changed files.
+        var third = await PublishAsync(remote, await remote.GetBranchAsync("gitenginesharp-tests", Cancellation), "third");
+        var result = await remote.FetchAsync(clone, new GitFetchOptions { Branches = options.Branches }, Cancellation);
+        Assert.Equal((third, 5), (Assert.Single(result.Updates).NewId!.Value, result.ReceivedObjectCount));
+
+        await remote.FetchAsync(clone, new GitFetchOptions { Branches = options.Branches, Depth = GitFetchOptions.UnlimitedDepth }, Cancellation);
+        Assert.False(clone.IsShallow);
+        Assert.True(clone.Contains(first));
     }
 
     [Theory(Explicit = true)]

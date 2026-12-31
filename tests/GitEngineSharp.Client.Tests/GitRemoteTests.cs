@@ -135,6 +135,7 @@ public class GitRemoteTests
         var source = ReadResource("ReadmeExample.cs");
         var readme = ReadResource("README.md");
         Assert.Contains($"using GitEngineSharp;\n\n{GetRegion(source, "connect")}\n{GetRegion(source, "push")}\n```", readme, StringComparison.Ordinal);
+        Assert.Contains($"```csharp\n{GetRegion(source, "clone")}\n```", readme, StringComparison.Ordinal);
         using (var example = ReadmeExample.Connect("token"))
         {
             Assert.True(example.IsPushSupported);
@@ -146,6 +147,7 @@ public class GitRemoteTests
         using var remote = Connect(server, client);
         await ReadmeExample.RunAsync(remote, Cancellation);
 
+        await ReadmeExample.CloneAsync(remote, Cancellation);
         Assert.Equal("README.md\nsrc/build.sh", repository.Git("ls-tree", "-r", "--name-only", "main"));
     }
 
@@ -163,6 +165,11 @@ public class GitRemoteTests
 
         Assert.False(remote.IsGetBranchSupported);
         Assert.False(remote.IsPushSupported);
+        Assert.False(remote.IsCloneSupported);
+        Assert.False(remote.IsFetchSupported);
+        await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => remote.CloneAsync(cancellationToken: Cancellation));
+        using var repository = new GitRepository(GitHashAlgorithm.Sha1);
+        await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => remote.FetchAsync(repository, cancellationToken: Cancellation));
         var reading = await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => remote.GetBranchAsync("main", Cancellation));
         var pushing = await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => remote.PushAsync(commit, tree, main, Cancellation));
 

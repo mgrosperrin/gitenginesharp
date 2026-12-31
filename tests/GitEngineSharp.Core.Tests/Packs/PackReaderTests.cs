@@ -5,6 +5,7 @@ using System.IO.Pipelines;
 using System.Text;
 using GitEngineSharp.Objects;
 using GitEngineSharp.Packs;
+using GitEngineSharp.Repositories;
 using GitEngineSharp.Tests;
 
 namespace GitEngineSharp.Core.Tests.Packs;
@@ -142,6 +143,37 @@ public class PackReaderTests
         // One more level.
         builder.AddDelta(position, PackBuilder.CreateAppendingDelta(content.Length, "x"u8));
         await AssertRefusedAsync(builder.Build(), "too long");
+    }
+
+    [Theory]
+    [InlineData(0, 1, 2, 3)]
+    [InlineData(3, 2, 1, 0)]
+    [InlineData(2, 3, 1, 0)]
+    [InlineData(1, 3, 0, 2)]
+    public async Task Copies_of_an_object_do_not_form_a_cycle(params int[] order)
+    {
+        // "b" is made from "a" or from "c", but "c" is only made from "b".
+        var (a, b, c) = ("a"u8.ToArray(), "ab"u8.ToArray(), "abc"u8.ToArray());
+        var ids = new[] { a, b, c }.Select(x => ObjectHeader.ComputeId(GitObjectType.Blob, x, Sha1)).ToArray();
+        var builder = new PackBuilder();
+        Action[] additions =
+        [
+            () => builder.Add(GitObjectType.Blob, a),
+            () => builder.AddDelta(ids[0], PackBuilder.CreateAppendingDelta(1, "b"u8)),
+            () => builder.AddDelta(ids[1], PackBuilder.CreateAppendingDelta(2, "c"u8)),
+            () => builder.AddDelta(ids[2], [3, 2, 0x90, 2]),
+        ];
+        foreach (var i in order)
+        {
+            additions[i]();
+        }
+
+        using var store = new MemoryObjectStore(Sha1);
+        var pack = await store.ReceiveAsync(
+            PipeReader.Create(new ReadOnlySequence<byte>(builder.Build())), PackLimits.Default, Cancellation);
+        store.Add(pack, ids, new HashSet<ObjectId>());
+
+        Assert.Equal([a, b, c], ids.Select(id => store.Read(id, Cancellation)!.Value.Content.ToArray()));
     }
 
     [Fact]

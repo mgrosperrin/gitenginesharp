@@ -33,4 +33,17 @@ internal static class ReadmeExample
 
         // </push>
     }
+
+    public static async Task CloneAsync(GitRemote remote, CancellationToken cancellationToken)
+    {
+        // <clone>
+        using var repository = await remote.CloneAsync(new GitFetchOptions { Branches = ["main"], Depth = 1 }, cancellationToken);
+        var latest = repository.ReadCommit(repository.Head.TargetId!.Value, cancellationToken);
+        foreach (var entry in repository.ReadTree(latest.TreeId, cancellationToken).Entries)
+        {
+            Console.WriteLine($"{entry.Mode} {entry.Name}");
+        }
+
+        // </clone>
+    }
 }
