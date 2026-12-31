@@ -33,12 +33,11 @@ internal static class NearestTagFinder
             throw new GitTruncatedHistoryException();
         }
 
-        // The walk stops before it has seen everything, and wrong dates can mislead it.
+        // The walk stops before it has seen everything, and wrong dates can mislead it. This also reports what is missing further.
         var range = new GitHistoryOptions
         {
             Excluded = [nearest.CommitId],
             FirstParentOnly = options.FirstParentOnly,
-            AllowTruncatedHistory = true,
         };
         var distance = new HistoryWalker(graph, [commit.Id], range, cancellationToken).Walk(cancellationToken).Count();
         return new GitNearestTag(tags[nearest.CommitId].Reference, nearest.CommitId, distance);
@@ -116,6 +115,7 @@ internal static class NearestTagFinder
         GitRepository repository, GitNearestTagOptions options, CancellationToken cancellationToken)
     {
         var tags = new Dictionary<ObjectId, Tag>();
+        var targets = new Dictionary<ObjectId, ObjectId>();
         foreach (var reference in repository.GetReferences("refs/tags/"))
         {
             if (reference.TargetId is not { } id || options.Filter?.Invoke(reference) == false)
@@ -124,7 +124,7 @@ internal static class NearestTagFinder
             }
 
             var isAnnotated = repository.Objects.FindType(id) == GitObjectType.Tag;
-            var commitId = repository.Objects.Peel(id, cancellationToken);
+            var commitId = Peel(repository, id, targets, cancellationToken);
             if (repository.Objects.FindType(commitId) != GitObjectType.Commit || (!isAnnotated && !options.IncludesLightweightTags))
             {
                 continue;
@@ -138,6 +138,26 @@ internal static class NearestTagFinder
         }
 
         return tags;
+    }
+
+    /// <summary>Follows annotated tags, each of them once: a hostile repository can have many that designate one another.</summary>
+    private static ObjectId Peel(
+        GitRepository repository, ObjectId id, Dictionary<ObjectId, ObjectId> targets, CancellationToken cancellationToken)
+    {
+        var followed = new List<ObjectId>();
+        while (repository.Objects.FindType(id) == GitObjectType.Tag)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            followed.Add(id);
+            id = targets.TryGetValue(id, out var target) ? target : repository.ReadTag(id, cancellationToken).TargetId;
+        }
+
+        foreach (var tag in followed)
+        {
+            targets[tag] = id;
+        }
+
+        return id;
     }
 
     /// <param name="Reference">The reference.</param>

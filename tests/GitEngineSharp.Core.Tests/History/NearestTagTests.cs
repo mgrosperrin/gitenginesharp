@@ -76,6 +76,27 @@ public class NearestTagTests
     }
 
     [Fact]
+    public async Task Truncated_history_beyond_the_compared_tags_is_reported()
+    {
+        // 1 to 20 have a tag, 21 and 22 are an old branch that comes from 1, and 23 merges it. 21 is missing.
+        using var sample = await HistorySample.CreateAsync(
+            [.. Enumerable.Range(1, 20).Select(i => (100L + i, i == 1 ? Array.Empty<int>() : [i - 1])), (102, [1]), (103, [21]), (200, [20, 22])]);
+        var ids = sample.Ids;
+        foreach (var i in Enumerable.Range(1, 20))
+        {
+            sample.Git.Git("tag", "-a", "-m", "m", $"v{i}", $"{ids[i - 1]}");
+        }
+
+        await sample.ReloadAsync();
+        Assert.Equal(3, sample.Repository.FindNearestTag(ids[22], cancellationToken: Cancellation)!.Distance);
+        var tags = Enumerable.Range(4, 17).Select(i => ObjectId.Parse(sample.Git.Git("rev-parse", $"v{i}")));
+        using var shallow = await sample.ReadTruncatedAsync(
+            [.. ids.Skip(3).Where(id => id != ids[20]), .. tags], new HashSet<ObjectId> { ids[3], ids[21] });
+        Assert.Throws<GitTruncatedHistoryException>(() => shallow.FindNearestTag(ids[22], cancellationToken: Cancellation));
+        Assert.Equal(0, shallow.FindNearestTag(ids[19], cancellationToken: Cancellation)!.Distance);
+    }
+
+    [Fact]
     public async Task Truncated_history_is_reported_only_if_it_matters()
     {
         // 1 - 2 (v1) - 3 - 4 (v2) - 5 - 7
