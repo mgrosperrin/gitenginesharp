@@ -52,7 +52,12 @@ internal sealed class TestServer : IAsyncDisposable
     }
 
     /// <summary>The same client as the one of the library, except for the certificates it accepts.</summary>
-    public static HttpClient CreateClient() => CreateClient(HttpTransport.CreateHandler());
+    public static HttpClient CreateClient(int maxConnections = int.MaxValue)
+    {
+        var handler = HttpTransport.CreateHandler();
+        handler.MaxConnectionsPerServer = maxConnections;
+        return CreateClient(handler);
+    }
 
     /// <summary>A client with the default behavior of .NET, which follows redirects by itself.</summary>
     public static HttpClient CreateRedirectingClient() => CreateClient(new SocketsHttpHandler());

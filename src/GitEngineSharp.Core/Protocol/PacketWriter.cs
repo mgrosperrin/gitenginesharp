@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Text;
+using System.Text;
 
 namespace GitEngineSharp.Protocol;
 
@@ -18,6 +19,10 @@ internal static class PacketWriter
         data.CopyTo(span[PacketReader.LengthSize..]);
         output.Advance(length);
     }
+
+    public static void WriteLine(IBufferWriter<byte> output, string text) => WritePacket(output, Encoding.UTF8.GetBytes(text + "\n"));
+
+    public static void WriteDelimiter(IBufferWriter<byte> output) => output.Write("0001"u8);
 
     public static void WriteFlush(IBufferWriter<byte> output) => output.Write("0000"u8);
 }

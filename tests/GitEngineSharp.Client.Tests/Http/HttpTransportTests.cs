@@ -43,6 +43,81 @@ public class HttpTransportTests
     }
 
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Pack_is_received_from_the_official_server(bool knowsVersion2, bool announcesService)
+    {
+        using var repository = new TestRepository();
+        repository.Git("commit", "-q", "--allow-empty", "-m", "first");
+        var serve = GitHttpBackend.Serve(repository);
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            Assert.Equal("version=2", context.Request.Headers["Git-Protocol"]);
+            if (!knowsVersion2)
+            {
+                context.Request.Headers.Remove("Git-Protocol");
+            }
+
+            // GitHub announces the service even in v2, unlike Git.
+            var output = context.Response.Body;
+            using var response = new MemoryStream();
+            context.Response.Body = response;
+            await serve(context);
+            context.Response.Body = output;
+            if (announcesService && context.Request.Method == "GET")
+            {
+                await output.WriteAsync("001e# service=git-upload-pack\n0000"u8.ToArray());
+            }
+
+            await output.WriteAsync(response.ToArray());
+        });
+        using var client = TestServer.CreateClient();
+        using var transport = new HttpTransport(new Uri(server.Uri, "repo"), null, new GitHttpOptions { HttpClient = client });
+        await using var connection = await transport.ConnectAsync(GitService.UploadPack, Cancellation);
+        var session = await FetchSession.OpenAsync(connection, Cancellation);
+
+        var head = Assert.Single(await session.ListReferencesAsync(["HEAD"], Cancellation));
+        var response = await session.FetchAsync(new FetchRequest { Wants = [head.Id!.Value], IsDone = true }, Cancellation);
+        using var pack = new MemoryStream();
+        await response.Pack!.CopyToAsync(pack, Cancellation);
+
+        Assert.Equal(knowsVersion2, session is FetchSessionV2);
+        using var copy = new TestRepository();
+        copy.GitWithInput(pack.ToArray(), "index-pack", "--stdin", "--strict");
+        Assert.Equal("commit", copy.Git("cat-file", "-t", $"{head.Id}"));
+    }
+
+    [Fact]
+    public async Task Unfinished_answers_do_not_occupy_connections()
+    {
+        using var repository = new TestRepository();
+        repository.Git("commit", "-q", "--allow-empty", "-m", "first");
+        await using var server = await TestServer.StartAsync(async context =>
+        {
+            context.Request.Headers.Remove("Git-Protocol");
+            await GitHttpBackend.Serve(repository)(context);
+
+            // More than what is received in advance.
+            if (context.Request.Method == "POST")
+            {
+                await context.Response.Body.WriteAsync(new byte[10_000_000], context.RequestAborted);
+            }
+        });
+        using var client = TestServer.CreateClient(maxConnections: 1);
+        using var transport = new HttpTransport(new Uri(server.Uri, "repo"), null, new GitHttpOptions { HttpClient = client });
+        await using var connection = await transport.ConnectAsync(GitService.UploadPack, Cancellation);
+        var session = await FetchSession.OpenAsync(connection, Cancellation);
+        var head = ObjectId.Parse(repository.Git("rev-parse", "HEAD"));
+
+        for (var i = 0; i < 3; i++)
+        {
+            await session.FetchAsync(new FetchRequest { Wants = [head], Haves = [head] }, Cancellation).AsTask()
+                .WaitAsync(TimeSpan.FromSeconds(20), Cancellation);
+        }
+    }
+
+    [Theory]
     [InlineData(401, "credentials were refused")]
     [InlineData(403, "access is denied")]
     [InlineData(404, "does not exist")]

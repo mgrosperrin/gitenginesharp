@@ -84,7 +84,7 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
         var name = service == GitService.ReceivePack ? "git-receive-pack" : "git-upload-pack";
         var suffix = $"{InfoRefs}?service={name}";
         var requested = new Uri(_repository.AbsoluteUri.TrimEnd('/') + suffix);
-        var (response, location) = await GetAsync(requested, cancellationToken).ConfigureAwait(false);
+        var (response, location) = await GetAsync(requested, service, cancellationToken).ConfigureAwait(false);
         try
         {
             // As in Git, a redirect must lead to the same page of another repository, whose URL is then used.
@@ -97,9 +97,13 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
             await ThrowIfUnexpectedAsync(response, location, $"application/x-{name}-advertisement", cancellationToken).ConfigureAwait(false);
             var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             var advertisement = PipeReader.Create(stream);
-            await ReadServiceAsync(advertisement, name, cancellationToken).ConfigureAwait(false);
+            if (service != GitService.UploadPack || !await FetchSession.IsVersion2Async(advertisement, cancellationToken).ConfigureAwait(false))
+            {
+                await ReadServiceAsync(advertisement, name, cancellationToken).ConfigureAwait(false);
+            }
+
             var endpoint = new Uri($"{location.AbsoluteUri[..^suffix.Length]}/{name}");
-            return new Connection(this, response, advertisement, endpoint, name);
+            return new Connection(this, response, advertisement, endpoint, service, name);
         }
         catch
         {
@@ -108,12 +112,13 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
         }
     }
 
-    private async ValueTask<(HttpResponseMessage Response, Uri Location)> GetAsync(Uri requested, CancellationToken cancellationToken)
+    private async ValueTask<(HttpResponseMessage Response, Uri Location)> GetAsync(Uri requested, GitService service, CancellationToken cancellationToken)
     {
         var location = requested;
         for (var redirects = 0; ; redirects++)
         {
             using var request = CreateRequest(HttpMethod.Get, location);
+            AddProtocolVersion(request, service);
             request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true };
             var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
 
@@ -265,7 +270,16 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
         }
     }
 
-    /// <summary>Reads the lines that HTTP adds before the advertisement.</summary>
+    /// <summary>Asks for the protocol v2, which only exists for reading. Servers that do not know it ignore the header.</summary>
+    private static void AddProtocolVersion(HttpRequestMessage request, GitService service)
+    {
+        if (service == GitService.UploadPack)
+        {
+            request.Headers.Add("Git-Protocol", "version=2");
+        }
+    }
+
+    /// <summary>Reads the lines that HTTP adds before the advertisement, except in protocol v2.</summary>
     private static async ValueTask ReadServiceAsync(PipeReader advertisement, string name, CancellationToken cancellationToken)
     {
         var reader = new PacketReader(advertisement);
@@ -279,12 +293,12 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
     }
 
     private sealed class Connection(
-        HttpTransport transport, HttpResponseMessage advertisementResponse, PipeReader advertisement, Uri uri, string service) : IGitConnection
+        HttpTransport transport, HttpResponseMessage advertisementResponse, PipeReader advertisement, Uri uri, GitService service, string name) : IGitConnection
     {
-        private readonly List<IDisposable> _responses = [advertisementResponse];
-        private readonly List<PipeReader> _readers = [advertisement];
+        private HttpResponseMessage? _response = advertisementResponse;
+        private PipeReader? _reader = advertisement;
 
-        public PipeReader Advertisement => advertisement;
+        public PipeReader Advertisement { get; } = advertisement;
 
         public async ValueTask<PipeReader> ExchangeAsync(
             Func<PipeWriter, CancellationToken, ValueTask> writeRequest, CancellationToken cancellationToken)
@@ -301,19 +315,28 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
 
         public ValueTask DisposeAsync()
         {
-            _readers.ForEach(r => r.Complete());
-            _responses.ForEach(r => r.Dispose());
+            Release();
             return ValueTask.CompletedTask;
+        }
+
+        private void Release()
+        {
+            _reader?.Complete();
+            _response?.Dispose();
+            (_reader, _response) = (null, null);
         }
 
         private async ValueTask<PipeReader> SendAsync(
             Func<PipeWriter, CancellationToken, ValueTask> writeRequest, CancellationToken cancellationToken)
         {
+            // An unfinished response would occupy a network connection, whose number can be limited.
+            Release();
             using var request = transport.CreateRequest(HttpMethod.Post, uri);
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue($"application/x-{service}-result"));
-            request.Content = new RequestContent(writeRequest, $"application/x-{service}-request");
+            AddProtocolVersion(request, service);
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue($"application/x-{name}-result"));
+            request.Content = new RequestContent(writeRequest, $"application/x-{name}-request");
             var response = await transport.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            _responses.Add(response);
+            _response = response;
 
             // If the client of the application followed a redirect, the answer does not concern what was sent.
             if (response.RequestMessage is { } answered && (answered.Method != HttpMethod.Post || answered.RequestUri != uri))
@@ -321,9 +344,9 @@ internal sealed class HttpTransport : IGitTransport, IDisposable
                 throw new GitHttpException($"{Show(uri)} redirected an upload. The redirect is not accepted.");
             }
 
-            await transport.ThrowIfUnexpectedAsync(response, uri, $"application/x-{service}-result", cancellationToken).ConfigureAwait(false);
+            await transport.ThrowIfUnexpectedAsync(response, uri, $"application/x-{name}-result", cancellationToken).ConfigureAwait(false);
             var result = PipeReader.Create(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false));
-            _readers.Add(result);
+            _reader = result;
             return result;
         }
     }
