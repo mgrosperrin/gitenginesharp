@@ -22,11 +22,7 @@ La bibliothèque fournit les fonctions Git. Les règles propres à chaque applic
 - L'exécution de programmes externes : hooks, filtres `clean`/`smudge`, credential helpers, pilotes de diff ou de merge. Les lancer réintroduirait une dépendance à la machine. Ce choix vaut pour le moment et pourra être revu.
 - Git LFS, qui est un protocole distinct de Git.
 
-Effets visibles de l'exclusion des programmes externes :
-
-- un commit ou un rebase ne déclenche pas les hooks du dépôt, comme `pre-commit` ou `commit-msg` ;
-- un fichier soumis à un filtre externe configuré provoque une erreur explicite au checkout et à l'ajout, plutôt qu'un contenu faux. C'est le cas des dépôts Git LFS ;
-- la conversion des fins de ligne fonctionne, car Git la gère lui-même.
+Quand une opération dépend d'un de ces éléments, elle échoue avec une erreur explicite (voir ci-dessous).
 
 ### Ce que veut dire « 100 % compatible »
 
@@ -35,9 +31,35 @@ Pour chaque fonction livrée :
 1. ce que GitEngineSharp écrit est accepté par le Git officiel, `git fsck --strict` compris ;
 2. ce que le Git officiel écrit est lu correctement ;
 3. à contenu égal, les identifiants d'objets sont identiques ;
-4. une fonction non prise en charge produit une erreur explicite, jamais un résultat approximatif. Un dépôt qui déclare une extension inconnue est refusé, comme l'exige la spécification.
+4. **un dépôt sur disque est utilisé comme le ferait Git**, fichiers d'état internes compris : `ORIG_HEAD`, `FETCH_HEAD`, `MERGE_HEAD`, `MERGE_MSG`, reflogs, état d'un rebase ou d'un cherry-pick en cours. Une opération commencée par un outil peut être terminée par l'autre ;
+5. une fonction non prise en charge produit une erreur explicite, jamais un résultat approximatif.
 
 Les packs ne seront pas identiques octet par octet à ceux de Git : le format ne l'impose pas.
+
+### Fonctions non prises en charge : échouer clairement
+
+Rien ne doit laisser croire qu'une opération a réussi si une partie a été ignorée.
+
+- L'erreur est une exception dédiée, `GitFeatureNotSupportedException`. Elle indique la fonction en cause, ce qui l'a révélée (fichier, clé de configuration, URL) et, si possible, quoi faire.
+- Elle est levée **avant toute modification** du dépôt, de la copie de travail ou du serveur.
+- Elle ne concerne que les opérations qui en dépendent. Un dépôt dont l'origine est en SSH s'ouvre et son historique se lit normalement ; seuls fetch et push échouent.
+
+| Situation | Comportement |
+|---|---|
+| Origine en SSH (`ssh://` ou `git@hôte:chemin`), en `git://` ou via un programme d'aide | Erreur au fetch, au clone et au push. L'URL est évaluée après application de `insteadOf`, `pushInsteadOf` et `pushurl` |
+| Fichier géré par Git LFS (`filter=lfs`) | Erreur au checkout, à l'ajout et au commit en mémoire, **même si LFS n'est pas installé**. Git laisserait dans ce cas un fichier pointeur sans rien dire |
+| Autre filtre, pilote de diff ou de merge externe configuré | Erreur sur les opérations concernées |
+| Hook actif que l'opération devrait déclencher | Erreur, sauf si l'application demande explicitement d'ignorer les hooks |
+| Signature exigée sans fonction de signature fournie | Erreur au commit |
+| Clone partiel, *sparse checkout*, références de remplacement (`refs/replace`) | Erreur sur les opérations dont le résultat en dépend |
+| Extension de dépôt inconnue ou version de format inconnue | Dépôt refusé à l'ouverture, comme l'exige la spécification |
+
+Deux précisions :
+
+- Lire un objet brut par son identifiant rend toujours son contenu exact, y compris un pointeur LFS : c'est bien ce que Git a stocké.
+- Une option qui ne fait qu'accélérer Git, comme `fsmonitor`, peut être ignorée, car le résultat reste le même. Une clé de configuration inconnue est ignorée, comme dans Git.
+
+Au début de chaque lot, les options de Git qui touchent aux fonctions livrées sont recensées. Chacune est soit prise en charge, soit signalée par une erreur, soit classée sans effet sur le résultat. Un test couvre chaque cas d'erreur.
 
 ## 2. Décisions
 
@@ -48,7 +70,9 @@ Les packs ne seront pas identiques octet par octet à ceux de Git : le format ne
 | Transport | HTTPS avec jeton d'abord ; SSH plus tard, derrière la même abstraction |
 | Périmètre de référence | La version 1.0 ; les lots ne fixent qu'un ordre de construction |
 | Forges testées | GitHub et Azure DevOps |
-| Hooks et filtres externes | Exclus pour le moment |
+| Hooks et filtres externes | Exclus pour le moment, avec erreur explicite |
+| Dépôt sur disque | Même comportement que Git, fichiers d'état internes compris |
+| Stash, sous-modules, *worktrees* | Inclus dans la version 1.0 |
 | Hachage | SHA-1 et SHA-256 prévus dès le type `ObjectId` |
 | Git officiel | Référence dans les tests, jamais utilisé à l'exécution |
 | Licence | MIT, déjà en place |
@@ -163,6 +187,8 @@ Tout ce qui vient du réseau ou d'un dépôt est considéré comme hostile.
 | Checkout hors du dépôt via un lien symbolique | Vérification de chaque dossier parent avant écriture |
 | Perte de travail local | Checkout, fusion et rebase refusés s'ils écrasent des modifications non enregistrées |
 | Push forcé qui efface le travail d'un autre | Toujours lié à l'état attendu de la branche ; pas de push forcé sans condition |
+| Sous-module hostile (nom, chemin ou URL piégés) | Noms et chemins validés, URL limitées aux transports autorisés, profondeur d'imbrication bornée |
+| Jeton envoyé au serveur d'un sous-module | Identifiants demandés à l'application pour chaque origine, jamais réutilisés d'une origine à l'autre |
 | Configuration hostile d'un dépôt | Aucun programme lancé ; propriétaire du dépôt vérifié, comme `safe.directory` |
 | Texte hostile du serveur | Messages exposés comme données non fiables, caractères de contrôle neutralisés |
 
@@ -190,10 +216,11 @@ L'ordre des lots suit les dépendances techniques. Chacun donne une préversion 
 | **1. Créer et pousser** (0.1) | Objets, commit en mémoire, écriture de pack, push HTTPS | Une application publie deux versions successives sur un vrai serveur, sans disque |
 | **2. Lire et parcourir** (0.2) | Fetch et clone en mémoire, lecture de packs et deltas, tags, historique, base commune | On modifie un seul fichier d'un dépôt distant et on le pousse |
 | **3. Dépôt sur disque** (0.3) | Objets libres, index de packs, références, reflog, configuration, verrous | Git et GitEngineSharp utilisent tour à tour le même dépôt |
-| **4. Copie de travail** (0.4) | Index, status, checkout, `.gitignore`, `.gitattributes`, fins de ligne | Même status que Git sur les dépôts de test |
+| **4. Copie de travail** (0.4) | Index, status, checkout, *worktrees*, `.gitignore`, `.gitattributes`, fins de ligne | Même status que Git sur les dépôts de test |
 | **5. Comparer et fusionner** (0.5) | Diff, renommages, fusion à trois voies, conflits | Mêmes arbres et mêmes conflits que Git sur le corpus de fusions |
-| **6. Réécrire l'historique** (0.6) | Cherry-pick, revert, regroupement de commits, rebase, reprise après conflit | Mêmes arbres que Git sur le corpus de rebases, conflits compris |
-| **7. Stabiliser** (1.0) | API figée, deltas à l'écriture, documentation, revue de sécurité | Les trois usages ont chacun un exemple complet, testé en CI |
+| **6. Réécrire l'historique** (0.6) | Cherry-pick, revert, regroupement de commits, rebase, stash, reprise après conflit | Mêmes arbres que Git sur le corpus de rebases, conflits compris |
+| **7. Sous-modules** (0.7) | Ajout, initialisation, mise à jour, status, fusion | Git et GitEngineSharp gèrent tour à tour les mêmes sous-modules, imbriqués compris |
+| **8. Stabiliser** (1.0) | API figée, deltas à l'écriture, documentation, revue de sécurité | Les trois usages ont chacun un exemple complet, testé en CI |
 
 Le calcul de version est couvert à la fin du lot 3, la gestion du travail à la fin du lot 6.
 
@@ -208,7 +235,8 @@ Le calcul de version est couvert à la fin du lot 3, la gestion du travail à la
 - Push forcé protégé, équivalent de `--force-with-lease`.
 
 ### Lot 3 : dépôt sur disque
-- Création et ouverture, y compris un dossier `.git` partagé entre plusieurs copies de travail (*worktrees*).
+- Création et ouverture, depuis la copie principale, un *worktree* ou un sous-module.
+- Objets empruntés à un autre dépôt (`alternates`).
 - `HEAD` détaché, fréquent en CI.
 - Références en fichiers, `packed-refs` et `reftable` ; reflog écrit à chaque déplacement de branche.
 - Lecture de la configuration système, utilisateur et dépôt, avec les inclusions.
@@ -218,6 +246,7 @@ Le calcul de version est couvert à la fin du lot 3, la gestion du travail à la
 ### Lot 4 : copie de travail
 - Lecture et écriture de l'index, ajout et retrait de fichiers, commit depuis l'index.
 - Changement de branche et `reset`, sans perte de modifications locales.
+- *Worktrees* : création, liste, déplacement, verrouillage, suppression et nettoyage. Une branche déjà ouverte dans une copie de travail ne peut pas l'être dans une autre.
 - Particularités de Windows et macOS : casse, liens symboliques, droit d'exécution, normalisation Unicode.
 
 ### Lot 5 : comparer et fusionner
@@ -232,15 +261,26 @@ Le calcul de version est couvert à la fin du lot 3, la gestion du travail à la
 - Rebase piloté par une liste d'opérations fournie par l'application : garder, changer le message, regrouper, supprimer, réordonner.
 - Commits déjà présents dans la branche cible ignorés, comme le fait Git.
 - Arrêt sur conflit, puis reprise, saut du commit ou abandon avec retour à l'état initial.
-- **Reprise croisée avec Git** : un rebase, une fusion ou un cherry-pick arrêté par GitEngineSharp peut être repris par `git`, et inversement. Les fichiers d'état concernés sont peu documentés : leur format sera établi par observation et vérifié sur plusieurs versions de Git. Si l'état contient une instruction non prise en charge, comme `exec`, la reprise est refusée sans rien modifier.
+- **Reprise croisée avec Git** : un rebase, une fusion ou un cherry-pick arrêté par GitEngineSharp peut être repris par `git`, et inversement. Une partie des fichiers d'état est peu documentée : leur format sera établi par observation et vérifié sur plusieurs versions de Git. Si l'état contient une instruction non prise en charge, comme `exec`, la reprise est refusée sans rien modifier.
+- **Stash** : création, liste, application, suppression, avec l'index et les fichiers non suivis. Les entrées sont celles de Git (`refs/stash` et son reflog).
+- Mise de côté automatique avant un rebase (`--autostash`), puis restauration à la fin ou à l'abandon.
 
 Rebase et cherry-pick existent aussi en mémoire : l'application peut savoir s'il y aura un conflit avant de toucher à la copie de travail.
+
+### Lot 7 : sous-modules
+- Lecture et écriture de `.gitmodules`, URL relatives comprises.
+- Ajout, initialisation, synchronisation des URL, mise à jour, retrait ; traitement récursif sur demande.
+- Prise en compte dans le status, le diff, le checkout et la fusion.
+- Avant un push, contrôle que les commits référencés sont disponibles sur le serveur du sous-module, équivalent de `--recurse-submodules=check`.
+- Sous-module en SSH : erreur explicite qui nomme le sous-module.
+
+Jusqu'à ce lot, une opération qui devrait mettre à jour un sous-module échoue avec une erreur explicite.
 
 ### Signature des commits
 La vérification et la création passent par une fonction fournie par l'application, puisque lancer `gpg` est exclu. Si la configuration du dépôt exige une signature et qu'aucune fonction n'est fournie, le commit échoue avec une erreur explicite.
 
 ### Après la version 1.0
-SSH, stash, sous-modules (reconnus et préservés, mais pas mis à jour), clone partiel, hooks et filtres si le besoin se confirme.
+SSH, clone partiel, *sparse checkout*, hooks, filtres et Git LFS si le besoin se confirme. D'ici là, chacun donne une erreur explicite.
 
 ## 8. Lot 1 en détail
 
@@ -275,6 +315,7 @@ Chaque étape correspond à une pull request, tests compris. Les lots suivants s
 ### 1.6 Protocole
 - `pkt-line`, annonce des références, capacités, `report-status`, `side-band-64k`.
 - Le push utilise le protocole v0/v1 : `receive-pack` n'implémente pas la v2.
+- Transport non pris en charge : erreur dès la création du client.
 - Capacités demandées uniquement si le serveur les annonce ; `atomic` dès que plusieurs références sont poussées.
 - Tests de fuzzing sur tous les analyseurs.
 
@@ -305,7 +346,8 @@ Le lot 2 lève ces trois limites.
 3. **Fuzzing** : aucune entrée ne doit provoquer de boucle, de plantage ou d'allocation non bornée.
 4. **Forges réelles** : GitHub et Azure DevOps, en exécution planifiée sur des dépôts dédiés, hors des pull requests pour ne pas exposer de jeton.
 5. **Scénarios** : un exemple par usage (génération, version, gestion du travail), exécuté en CI dès que son dernier lot est livré.
-6. **Reprise croisée** : une opération arrêtée sur conflit par un outil est terminée par l'autre, dans les deux sens.
+6. **Erreurs explicites** : un test par ligne du tableau de la section 1, qui vérifie aussi que rien n'a été modifié.
+7. **Reprise croisée** : une opération arrêtée sur conflit par un outil est terminée par l'autre, dans les deux sens.
 
 ## 10. Risques
 
@@ -321,9 +363,8 @@ Le lot 2 lève ces trois limites.
 
 ## 11. Points à trancher
 
-Réglés : les usages visés, les forges (GitHub et Azure DevOps) et l'exclusion des hooks et filtres.
+Réglés : usages, forges, comportement identique à Git sur disque, stash, sous-modules et *worktrees* inclus, erreurs explicites.
 
-Hypothèses retenues, à confirmer :
+Hypothèse retenue, à confirmer :
 
-1. **Reprise croisée avec Git** : incluse au lot 6. Les utilisateurs auront souvent Git ou un IDE ouvert sur le même dépôt. La retirer simplifierait le lot, mais un rebase commencé d'un côté ne pourrait plus être terminé de l'autre.
-2. **Stash et sous-modules** : reportés après la version 1.0. Sans stash, l'outil de gestion du travail demande une copie de travail propre avant un rebase.
+- **Dépôt avec des hooks actifs** : l'opération échoue par défaut, et l'application peut demander explicitement de les ignorer. Sans cette option, l'outil de gestion du travail serait inutilisable sur ces dépôts ; sans l'erreur, un contrôle comme `pre-commit` serait contourné en silence.
