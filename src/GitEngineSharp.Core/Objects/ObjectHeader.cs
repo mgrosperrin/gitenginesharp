@@ -41,6 +41,25 @@ internal static class ObjectHeader
         hasher.Append(header[..Write(header, type, size)]);
     }
 
+    /// <summary>Reads a header.</summary>
+    /// <param name="header">The header, without the final NUL.</param>
+    /// <returns>The type and the size, or null if the header is malformed.</returns>
+    public static (GitObjectType Type, long Size)? Read(ReadOnlySpan<byte> header)
+    {
+        var space = header.IndexOf((byte)' ');
+        if (space < 0 || FindType(header[..space]) is not { } type)
+        {
+            return null;
+        }
+
+        var digits = header[(space + 1)..];
+        var isValid = Utf8Parser.TryParse(digits, out long size, out var consumed)
+            && consumed == digits.Length
+            && char.IsAsciiDigit((char)digits[0])
+            && (digits[0] != '0' || digits.Length == 1);
+        return isValid ? (type, size) : null;
+    }
+
     /// <summary>The name of a type in serialized objects.</summary>
     public static ReadOnlySpan<byte> GetName(GitObjectType type) => type switch
     {
@@ -50,4 +69,17 @@ internal static class ObjectHeader
         GitObjectType.Tag => "tag"u8,
         _ => throw new ArgumentOutOfRangeException(nameof(type)),
     };
+
+    private static GitObjectType? FindType(ReadOnlySpan<byte> name)
+    {
+        foreach (var type in (ReadOnlySpan<GitObjectType>)[GitObjectType.Commit, GitObjectType.Tree, GitObjectType.Blob, GitObjectType.Tag])
+        {
+            if (name.SequenceEqual(GetName(type)))
+            {
+                return type;
+            }
+        }
+
+        return null;
+    }
 }
