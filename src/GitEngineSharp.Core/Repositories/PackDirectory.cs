@@ -10,8 +10,12 @@ internal sealed class PackDirectory(
 {
     private const string MultiPackIndexName = "multi-pack-index";
 
+    // The dates of files are not precise on all systems: if a directory was just changed, another change can give the same date.
+    private static readonly TimeSpan MinAge = TimeSpan.FromSeconds(3);
+
     private readonly Lock _lock = new();
     private volatile State? _state;
+    private bool _isDisposed;
 
     // Successive objects are often in the same pack.
     private volatile DiskPack? _last;
@@ -24,13 +28,13 @@ internal sealed class PackDirectory(
     /// <exception cref="GitInvalidDataException">An index is corrupted.</exception>
     public (DiskPack Pack, PackReader Reader, long Offset)? Find(ObjectId id)
     {
-        var state = _state ?? Load().State;
+        var state = _state ?? Load();
         if (_last is { } last && last.Find(id) is { } place)
         {
             return (last, place.Reader, place.Offset);
         }
 
-        if (state.Index?.FindPack(id) is { } name)
+        if (FindIndexed(state, id) is { } name)
         {
             // If this pack no longer exists, the object is in another one.
             var pack = state.Packs.GetValueOrDefault(name);
@@ -40,14 +44,19 @@ internal sealed class PackDirectory(
         return Search(state.Others, id);
     }
 
+    /// <summary>Identifies the packs that are known now, to be given to <see cref="Refresh"/> after a search.</summary>
+    public object GetVersion() => _state ?? Load();
+
     /// <summary>Looks for packs that were added or deleted.</summary>
-    /// <returns>Whether something has changed.</returns>
-    public bool Refresh() => Load().HasChanged;
+    /// <param name="version">What was known before the search, or null.</param>
+    /// <returns>Whether something has changed since, even if another thread has seen it first.</returns>
+    public bool Refresh(object? version) => !ReferenceEquals(Load(), version);
 
     public void Dispose()
     {
         lock (_lock)
         {
+            _isDisposed = true;
             _last = null;
             if (_state is { } state)
             {
@@ -58,6 +67,19 @@ internal sealed class PackDirectory(
 
                 state.Index?.Dispose();
             }
+        }
+    }
+
+    private static string? FindIndexed(State state, ObjectId id)
+    {
+        try
+        {
+            return state.Index?.FindPack(id);
+        }
+        catch (GitInvalidDataException)
+        {
+            // The index of each pack is enough: this one, which is not in the list, makes all of them be searched.
+            return "";
         }
     }
 
@@ -80,13 +102,22 @@ internal sealed class PackDirectory(
         return (pack, place.Reader, place.Offset);
     }
 
-    private (State State, bool HasChanged) Load()
+    private State Load()
     {
         lock (_lock)
         {
+            ObjectDisposedException.ThrowIf(_isDisposed, this);
             var names = new Dictionary<string, Stamp>();
             Stamp? indexStamp = null;
             var folder = new DirectoryInfo(directory);
+            var old = _state;
+            var time = folder.Exists ? folder.LastWriteTimeUtc : default;
+            if (old is not null && old.IsStable && old.Time == time && !old.Packs.Values.Any(p => p.IsDeleted))
+            {
+                return old;
+            }
+
+            var isStable = time < DateTime.UtcNow - MinAge;
             if (folder.Exists)
             {
                 var files = folder.GetFiles();
@@ -104,14 +135,14 @@ internal sealed class PackDirectory(
                 }
             }
 
-            var old = _state;
             var isSame = old is not null
                 && old.IndexStamp == indexStamp
                 && old.Stamps.Count == names.Count
                 && names.All(n => old.Stamps.TryGetValue(n.Key, out var stamp) && stamp == n.Value && !old.Packs[n.Key].IsDeleted);
             if (isSame)
             {
-                return (old!, false);
+                _state = old! with { Time = time, IsStable = isStable };
+                return old;
             }
 
             // The packs and the index that are replaced stay open as long as another thread uses them.
@@ -122,10 +153,10 @@ internal sealed class PackDirectory(
                     : new DiskPack(Path.Join(directory, n.Key), algorithm, limits, cache));
             var index = old is not null && old.IndexStamp == indexStamp ? old.Index : OpenMultiPackIndex(indexStamp);
             var indexed = index?.PackNames.ToHashSet() ?? [];
-            var state = new State(packs, names, [.. packs.Where(p => !indexed.Contains(p.Key)).Select(p => p.Value)], index, indexStamp);
+            var state = new State(packs, names, [.. packs.Where(p => !indexed.Contains(p.Key)).Select(p => p.Value)], index, indexStamp, time, isStable);
             _last = null;
             _state = state;
-            return (state, true);
+            return state;
         }
     }
 
@@ -152,6 +183,8 @@ internal sealed class PackDirectory(
     /// <param name="Others">The packs that the common index does not concern.</param>
     /// <param name="Index">The common index, or null if there is none.</param>
     /// <param name="IndexStamp">What it looked like, or null.</param>
+    /// <param name="Time">When the directory was changed.</param>
+    /// <param name="IsStable">Whether any later change will give another time.</param>
     private sealed record State(
-        Dictionary<string, DiskPack> Packs, Dictionary<string, Stamp> Stamps, DiskPack[] Others, MultiPackIndex? Index, Stamp? IndexStamp);
+        Dictionary<string, DiskPack> Packs, Dictionary<string, Stamp> Stamps, DiskPack[] Others, MultiPackIndex? Index, Stamp? IndexStamp, DateTime Time, bool IsStable);
 }

@@ -116,7 +116,7 @@ internal sealed class DiskObjectStore : IObjectStore
     public void Add(DiskReceivedPack pack)
     {
         pack.Install();
-        _places[0].Packs.Refresh();
+        _places[0].Packs.Refresh(null);
     }
 
     public void Dispose()
@@ -133,6 +133,7 @@ internal sealed class DiskObjectStore : IObjectStore
         GitInvalidDataException? error = null;
         for (var i = 0; i < MaxAttempts; i++)
         {
+            var versions = _places.Select(p => p.Packs.GetVersion()).ToArray();
             foreach (var (packs, _) in _places)
             {
                 try
@@ -164,7 +165,13 @@ internal sealed class DiskObjectStore : IObjectStore
                 }
             }
 
-            if (!_places.Aggregate(false, (hasChanged, place) => place.Packs.Refresh() || hasChanged))
+            var hasChanged = false;
+            for (var j = 0; j < versions.Length; j++)
+            {
+                hasChanged |= _places[j].Packs.Refresh(versions[j]);
+            }
+
+            if (!hasChanged)
             {
                 break;
             }

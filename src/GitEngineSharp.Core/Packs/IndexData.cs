@@ -11,6 +11,9 @@ internal sealed class IndexData : IDisposable
 {
     private const int BlockLength = 16 * 1024;
 
+    // Enough for more than a billion objects. A file can seem huge without occupying any space on the disk.
+    private const long MaxLength = 64L * 1024 * 1024 * 1024;
+
     private readonly FileStream _file;
     private readonly SafeFileHandle _handle;
     private readonly string _path;
@@ -25,6 +28,12 @@ internal sealed class IndexData : IDisposable
         _file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize: 0, FileOptions.RandomAccess);
         _handle = _file.SafeFileHandle;
         Length = _file.Length;
+        if (Length > MaxLength)
+        {
+            _file.Dispose();
+            throw CreateCorrupted();
+        }
+
         _blocks = new byte[(Length + BlockLength - 1) / BlockLength][];
     }
 

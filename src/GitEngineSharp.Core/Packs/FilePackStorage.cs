@@ -29,7 +29,7 @@ internal sealed class FilePackStorage : IPackStorage, IDisposable
     public int Read(long offset, Span<byte> destination)
     {
         var total = 0;
-        while (total < destination.Length)
+        while (total < destination.Length && offset < Length)
         {
             var read = RandomAccess.Read(_handle, destination[total..], offset + total);
             if (read == 0)

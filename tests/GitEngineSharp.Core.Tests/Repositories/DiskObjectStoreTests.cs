@@ -193,7 +193,7 @@ public sealed class DiskObjectStoreTests : IDisposable
         Assert.Equal("commit", _git.Git("-C", fourth, "cat-file", "-t", _git.Git("rev-parse", "HEAD")));
 
         // A loop, a directory that does not exist, a comment, and a relative path.
-        File.AppendAllText(Path.Join(GitDirectory, "objects", "info", "alternates"), "# comment\n/none\n\n../../../second/.git/objects\n");
+        File.AppendAllText(Path.Join(GitDirectory, "objects", "info", "alternates"), $"# comment\n/none\n\n{new string('a', 10_000)}\n../../../second/.git/objects\n");
         using var store = Open(Path.Join(fourth, ".git"));
         foreach (var (id, type) in ListObjects(_git))
         {
@@ -230,6 +230,76 @@ public sealed class DiskObjectStoreTests : IDisposable
         while (!repacking.IsCompleted);
 
         await repacking;
+    }
+
+    [Fact]
+    public async Task Threads_that_miss_the_same_change_find_objects()
+    {
+        using var source = new TestRepository();
+        for (var i = 0; i < 20; i++)
+        {
+            AddHistory(source, 2);
+            using var store = Open(_git);
+            Assert.Null(store.FindType(ObjectId.Parse(new string('1', 40))));
+            _git.Run(source.Run("HEAD\n"u8, "pack-objects", "--revs", "--stdout", "-q"), "index-pack", "--stdin");
+            var tip = ObjectId.Parse(source.Git("rev-parse", "HEAD"));
+            using var barrier = new Barrier(8);
+            var types = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Factory.StartNew(
+                () =>
+                {
+                    barrier.SignalAndWait(Token);
+                    return store.FindType(tip);
+                },
+                Token,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default)));
+            Assert.All(types, type => Assert.Equal(GitObjectType.Commit, type));
+        }
+    }
+
+    [Fact]
+    public void Closed_store_opens_nothing()
+    {
+        AddHistory(_git, 3);
+        _git.Git("gc", "-q");
+        var store = Open(_git);
+        var tip = ObjectId.Parse(_git.Git("rev-parse", "HEAD"));
+        Assert.NotNull(store.FindType(tip));
+        store.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => store.FindType(tip));
+    }
+
+    [Fact]
+    public void Hostile_offset_does_not_hide_another_copy()
+    {
+        AddHistory(_git, 3);
+        _git.Git("repack", "-q");
+        var index = ListPacks(_git).Single(f => f.Extension == ".idx").FullName;
+        var tip = ObjectId.Parse(_git.Git("rev-parse", "HEAD"));
+        ObjectId checksum;
+        using (var original = new PackIndex(index, GitHashAlgorithm.Sha1))
+        {
+            checksum = original.PackChecksum;
+        }
+
+        File.SetAttributes(index, FileAttributes.Normal);
+        var entries = ListObjects(_git).Select(o => new PackEntry(o.Id, long.MaxValue, 0, o.Type, 0)).ToList();
+        entries[0] = entries[0] with { Offset = 12 };
+        entries[1] = entries[1] with { Offset = 13 };
+        using (var file = File.Create(index))
+        {
+            PackIndexWriter.WriteIndex(file, entries, checksum);
+        }
+
+        using var store = Open(_git);
+        Assert.Equal(GitObjectType.Commit, store.Read(tip, Token)?.Type);
+        foreach (var file in Directory.GetFiles(Path.Join(GitDirectory, "objects", tip.ToString()[..2])))
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+            File.Delete(file);
+        }
+
+        Assert.Throws<GitInvalidDataException>(() => store.Read(tip, Token));
     }
 
     [Fact]

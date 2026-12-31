@@ -31,7 +31,7 @@ internal static class Alternates
     private static IEnumerable<string> Read(string directory)
     {
         var path = Path.Join(directory, "info", "alternates");
-        if (!FileOwner.IsOrdinaryFile(RealPath.Resolve(path)) || ConfigurationLoader.ReadFile(path, MaxFileLength) is not { } content)
+        if (Resolve(path, directory) is not { } file || !FileOwner.IsOrdinaryFile(file) || ConfigurationLoader.ReadFile(path, MaxFileLength) is not { } content)
         {
             yield break;
         }
@@ -40,10 +40,23 @@ internal static class Alternates
         {
             // Quotes allow special characters. If they are malformed, they are a part of the path.
             var target = line.StartsWith('"') ? QuotedText.Read(line) ?? line : line;
-            if (target.Length > 0 && target[0] != '#' && !target.Contains('\0', StringComparison.Ordinal) && target.Length <= RealPath.MaxLength)
+            if (target.Length > 0 && target[0] != '#' && !target.Contains('\0', StringComparison.Ordinal) && Resolve(target, directory) is { } found)
             {
-                yield return RealPath.Resolve(target, directory);
+                yield return found;
             }
+        }
+    }
+
+    /// <summary>Gives a real path, or null if this is impossible: the path is too long, or its links form a loop.</summary>
+    private static string? Resolve(string path, string directory)
+    {
+        try
+        {
+            return RealPath.Resolve(path, directory);
+        }
+        catch (IOException)
+        {
+            return null;
         }
     }
 }
