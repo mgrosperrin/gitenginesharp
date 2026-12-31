@@ -1,0 +1,95 @@
+name: Release
+
+# Publishes the packages on nuget.org. The version is that of the tag: "v1.0.0-alpha.1" gives 1.0.0-alpha.1.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_NOLOGO: true
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag
+        id: tag
+        run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::The tag must look like v1.2.3 or v1.2.3-alpha.1."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Only commits of main can be released."
+            exit 1
+          fi
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet build --configuration Release -p:Version="$VERSION"
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+      - name: Check the version of the packages
+        run: |
+          test -f "artifacts/package/release/GitEngineSharp.Core.$VERSION.nupkg"
+          test -f "artifacts/package/release/GitEngineSharp.Client.$VERSION.nupkg"
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+      # Before the tests, which run third-party code: they cannot alter what is published.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: artifacts/package/release/
+          if-no-files-found: error
+      - run: dotnet test --no-build --configuration Release
+
+  # Runs no code of the repository, and waits for the approval that the environment requires.
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: nuget
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - name: Download the packages
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name packages --dir packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # https://learn.microsoft.com/nuget/nuget-org/trusted-publishing: no long-lived key is stored anywhere.
+      - name: Publish on nuget.org
+        run: |
+          set -euo pipefail
+          token=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https%3A%2F%2Fwww.nuget.org" | jq -er .value)
+          echo "::add-mask::$token"
+          status=$(jq -n --arg user "$NUGET_USER" '{username: $user, tokenType: "ApiKey"}' \
+            | curl -sS -o response.json -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+              -H "Authorization: Bearer $token" --data-binary @- https://www.nuget.org/api/v2/token)
+          if [ "$status" != 200 ]; then
+            echo "::error::nuget.org refused to give a key (HTTP $status). Check the trusted publishing policy."
+            head -c 2000 response.json
+            exit 1
+          fi
+          key=$(jq -er .apiKey response.json)
+          echo "::add-mask::$key"
+          rm response.json
+          # Core first: Client depends on it.
+          for package in packages/GitEngineSharp.Core.*.nupkg packages/GitEngineSharp.Client.*.nupkg; do
+            dotnet nuget push "$package" --api-key "$key" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
+        env:
+          NUGET_USER: ${{ vars.NUGET_USER }}
