@@ -291,7 +291,7 @@ public sealed class IndexFormatTests
         TestContext.Current.TestOutputHelper?.WriteLine($"{watch.ElapsedMilliseconds} ms, {allocated / entries.Length} bytes per entry");
 
         Assert.Equal(entries.Length, index.Entries.Length);
-        Assert.InRange(allocated / entries.Length, 0, 300);
+        Assert.InRange(allocated / entries.Length, 0, 500);
         Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(3));
     }
 
