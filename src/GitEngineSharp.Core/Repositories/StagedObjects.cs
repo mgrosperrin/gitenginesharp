@@ -22,6 +22,9 @@ internal sealed class StagedObjects(IRepositoryObjects store, IEnumerable<Object
     public GitObjectType? FindType(ObjectId id) =>
         store.FindType(id) ?? (FindPack(id) is { } pack ? pack.Entries[id].Type : null);
 
+    public long? FindLength(ObjectId id) =>
+        store.FindLength(id) ?? (FindPack(id) is { } pack ? pack.Reader.ReadLength(pack.Entries[id].Offset) : null);
+
     public PackObject? Read(ObjectId id, CancellationToken cancellationToken) =>
         store.Read(id, cancellationToken) ?? FindPack(id)?.Reader.Read(FindPack(id)!.Entries[id].Offset, cancellationToken);
 
