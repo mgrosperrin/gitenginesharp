@@ -14,9 +14,16 @@ internal static class TreeNameRules
     private const string GitModulesHashedShortName = "gi7eba";
     private const int ShortNameLength = 8;
 
+    // Default value of "fsck.largePathname".
+    private const int MaxNameLength = 4096;
+
     public static bool IsAllowed(ReadOnlySpan<byte> name, GitFileMode mode)
     {
-        if (name.IsEmpty || name.ContainsAny((byte)'/', (byte)0) || name.SequenceEqual("."u8) || name.SequenceEqual(".."u8))
+        if (name.IsEmpty
+            || name.Length > MaxNameLength
+            || name.ContainsAny((byte)'/', (byte)0)
+            || name.SequenceEqual("."u8)
+            || name.SequenceEqual(".."u8))
         {
             return false;
         }
@@ -50,15 +57,18 @@ internal static class TreeNameRules
         }
     }
 
-    /// <summary>macOS ignores the case and some invisible characters.</summary>
+    /// <summary>
+    /// macOS ignores the case and some invisible characters. As in "git fsck", an invalid character ends the name.
+    /// </summary>
     private static bool IsHfsEquivalent(ReadOnlySpan<byte> name, string expected)
     {
         var position = 0;
         while (!name.IsEmpty)
         {
-            if (Rune.DecodeFromUtf8(name, out var rune, out var length) != OperationStatus.Done)
+            if (Rune.DecodeFromUtf8(name, out var rune, out var length) != OperationStatus.Done
+                || IsNonCharacter(rune.Value))
             {
-                return false;
+                break;
             }
 
             name = name[length..];
@@ -77,6 +87,8 @@ internal static class TreeNameRules
 
         return position == expected.Length;
     }
+
+    private static bool IsNonCharacter(int c) => (c & 0xFFFE) == 0xFFFE;
 
     private static bool IsIgnoredByHfs(int c) =>
         c is (>= 0x200C and <= 0x200F) or (>= 0x202A and <= 0x202E) or (>= 0x206A and <= 0x206F) or 0xFEFF;

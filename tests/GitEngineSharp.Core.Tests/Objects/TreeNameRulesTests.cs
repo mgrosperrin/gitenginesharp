@@ -1,4 +1,3 @@
-using System.Text;
 using GitEngineSharp.Objects;
 using GitEngineSharp.Tests;
 
@@ -15,6 +14,23 @@ public class TreeNameRulesTests
         ".gitmodules", ".GITMODULES", ".gitmodules ", ".gitmodules:x", ".gitmod\u200cules", ".gitmodules\\x", "a\\.gitmodules",
         "gitmod~1", "gitmod~4", "gitmod~5", "gitmod~0", "GITMOD~1", "gitmod~1.", "gitmod~1x", "gitmo~10", "gi7eba", "gi7eba~1", "gi7eba~9",
         "gi7eba~0", "gi7eba~10", "gi7eba~1 ", "gi7eb~10", "gi7eb~1", "gi7eb~1x", "gi7e~123", "gi~12345", "g~123456", "~1234567", "~12345678",
+        new('a', 4096),
+        ".git\uFFFD", ".git\uFFFE", ".git\uFFFF", ".git\uFDCF", ".git\uFDD0", ".git\uFDEF", ".git\uFDF0", ".git\U0001FFFE", ".git\U0010FFFF",
+        ".gitmodules\uFFFE", ".gi\uFFFEt",
+    ];
+
+    private static readonly byte[][] InvalidNames =
+    [
+        [.. ".git"u8, 0x8B],
+        [.. ".git"u8, 0xBE, .. "modules"u8],
+        [.. ".git"u8, 0xCF, .. "\\"u8],
+        [.. ".git"u8, 0xED, 0xA0, 0x80],
+        [.. ".git"u8, 0xF4, 0x90, 0x80, 0x80],
+        [.. ".git"u8, 0xC0, 0xAF],
+        [.. ".git"u8, 0xE2, 0x80],
+        [.. ".gitmodules"u8, 0xFF],
+        [.. ".gi"u8, 0xFF, .. "t"u8],
+        [.. ".g"u8, 0xFF],
     ];
 
     [Theory]
@@ -24,19 +40,19 @@ public class TreeNameRulesTests
     {
         using var repository = new TestRepository();
         var blob = ObjectId.Parse(repository.GitWithInput("x"u8, "hash-object", "-w", "--stdin"));
-        var trees = Names.ToDictionary(
+        var names = Names.Select(n => new GitPath(n)).Concat(InvalidNames.Select(n => new GitPath(n))).ToList();
+        var trees = names.ToDictionary(
             name => repository.GitWithInput(
                 TreeFormat.Write([new(name, mode, blob)]), "hash-object", "-t", "tree", "-w", "--literally", "--stdin"),
             name => name);
 
         var refused = repository.GetFsckErrors().Where(trees.ContainsKey).Select(id => trees[id]);
 
-        Assert.Equal(
-            refused.Order(StringComparer.Ordinal),
-            Names.Where(n => !TreeNameRules.IsAllowed(Encoding.UTF8.GetBytes(n), mode)).Order(StringComparer.Ordinal));
+        Assert.Equal(refused.Order(), names.Where(n => !TreeNameRules.IsAllowed(n.Bytes, mode)).Order());
     }
 
+    // The limit on the length only exists since Git 2.44, so it is not compared.
     [Fact]
-    public void Names_that_are_not_utf8_are_allowed() =>
-        Assert.True(TreeNameRules.IsAllowed([(byte)'.', (byte)'g', 0xFF], GitFileMode.File));
+    public void Names_that_are_too_long_are_refused() =>
+        Assert.False(TreeNameRules.IsAllowed(new byte[4097].Select(_ => (byte)'a').ToArray(), GitFileMode.File));
 }
