@@ -3,7 +3,10 @@ namespace GitEngineSharp.Packs;
 /// <summary>Reads objects anywhere in a stored pack. An instance is used by one thread at a time.</summary>
 /// <param name="storage">The pack.</param>
 /// <param name="algorithm">The hash algorithm of the repository.</param>
-/// <param name="find">Gives the position of an object from its ID, or null if it is not in the pack.</param>
+/// <param name="find">
+/// Gives the position of an object from its ID, or null if it is not in the pack. If a hostile pack has several copies of an object,
+/// some choices can form a cycle, which gives an error.
+/// </param>
 /// <param name="limits">What an object may cost.</param>
 internal sealed class PackReader(IPackStorage storage, GitHashAlgorithm algorithm, Func<ObjectId, long?> find, PackLimits limits) : IDisposable
 {

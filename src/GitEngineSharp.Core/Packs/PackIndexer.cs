@@ -34,6 +34,7 @@ internal sealed class PackIndexer : IDisposable
     private readonly Dictionary<ObjectId, int> _waiting = [];
 
     private long _totalLength;
+    private long _heldLength;
     private int _resolvedCount;
 
     private PackIndexer(PipeReader reader, IPackStorage storage, GitHashAlgorithm algorithm, PackLimits limits)
@@ -195,14 +196,9 @@ internal sealed class PackIndexer : IDisposable
     }
 
     /// <summary>Second pass: rebuilds all that depends on a complete object, without recursion.</summary>
-    /// <remarks>
-    /// The delta on which most others depend is always applied last. Its base is then no longer needed, so that the number
-    /// of contents held grows with the logarithm of the number of objects, and not with the depth.
-    /// </remarks>
     private void ResolveFrom(int index, CancellationToken cancellationToken)
     {
-        var root = _entries[index];
-        if (root.Kind is PackEntryKind.OffsetDelta or PackEntryKind.ReferenceDelta)
+        if (IsDelta(_entries[index]))
         {
             return;
         }
@@ -210,31 +206,34 @@ internal sealed class PackIndexer : IDisposable
         _resolvedCount++;
         if (TakeDeltas(index) is { } deltas)
         {
-            var content = _inflater.Read(
-                _storage, root.Offset + root.HeaderLength, root.Length, _limits.MaxContentLength, cancellationToken);
-            Resolve(new Source((GitObjectType)root.Kind, content, 0, deltas), cancellationToken);
+            Resolve(new Source(index, 0, deltas), cancellationToken);
         }
     }
 
+    /// <remarks>
+    /// The delta on which most others depend is applied last. Its base is then no longer needed, so that few contents are held
+    /// even if the chain is long. This weight is not known for deltas by ID. If too much is held, the oldest contents
+    /// are dropped, and rebuilt when their turn comes.
+    /// </remarks>
     private void Resolve(Source root, CancellationToken cancellationToken)
     {
-        var sources = new Stack<Source>([root]);
-        long held = root.Content.Length;
-        while (sources.TryPeek(out var source))
+        var type = (GitObjectType)_entries[root.Index].Kind;
+        var sources = new List<Source> { root };
+        while (sources.Count > 0)
         {
+            var source = sources[^1];
+            var content = source.Content ?? Rebuild(sources, cancellationToken);
             var index = source.Deltas.Pop();
             if (source.Deltas.Count == 0)
             {
-                sources.Pop();
-                held -= source.Content.Length;
+                sources.RemoveAt(sources.Count - 1);
+                Drop(source);
             }
 
+            content = Apply(index, content, cancellationToken);
             var entry = _entries[index];
-            var delta = _inflater.Read(
-                _storage, entry.Offset + entry.HeaderLength, entry.Length, _limits.MaxContentLength, cancellationToken);
-            var content = Delta.Apply(source.Content.Span, delta, _limits.MaxContentLength);
-            AddToTotal(content.Length);
-            entry.Id = ObjectHeader.ComputeId(source.Type, content, _algorithm);
+            entry.Id = ObjectHeader.ComputeId(type, content, _algorithm);
+            entry.Base = source.Index;
             _entries[index] = entry;
             _resolvedCount++;
             if (TakeDeltas(index) is not { } deltas)
@@ -247,15 +246,84 @@ internal sealed class PackIndexer : IDisposable
                 throw new GitInvalidDataException("The pack contains a chain of deltas that is too long.");
             }
 
-            held += content.Length;
-            if (held > _limits.MaxHeldLength)
-            {
-                throw new GitInvalidDataException("The deltas of the pack need too much memory.");
-            }
-
-            sources.Push(new Source(source.Type, content, source.Depth + 1, deltas));
+            sources.Add(new Source(index, source.Depth + 1, deltas));
+            Hold(sources, sources.Count - 1, content);
         }
     }
+
+    /// <summary>Rebuilds the content of the last source from the closest one that is still held, or from the complete object.</summary>
+    private byte[] Rebuild(List<Source> sources, CancellationToken cancellationToken)
+    {
+        // The bases of a source are not all in the list: those that have no delta left are not there any more.
+        var missing = new Stack<(int Index, int Position)>();
+        var position = sources.Count - 1;
+        var index = sources[position].Index;
+        byte[]? content;
+        while (true)
+        {
+            var isSource = position >= 0 && sources[position].Index == index;
+            content = isSource ? sources[position].Content : null;
+            if (content is not null)
+            {
+                break;
+            }
+
+            missing.Push((index, isSource ? position-- : None));
+            if (!IsDelta(_entries[index]))
+            {
+                break;
+            }
+
+            index = _entries[index].Base;
+        }
+
+        while (missing.TryPop(out var next))
+        {
+            content = content is null ? ReadComplete(next.Index, cancellationToken) : Apply(next.Index, content, cancellationToken);
+            if (next.Position != None)
+            {
+                Hold(sources, next.Position, content);
+            }
+        }
+
+        return content!;
+    }
+
+    private byte[] ReadComplete(int index, CancellationToken cancellationToken)
+    {
+        var entry = _entries[index];
+        AddToTotal(entry.Length);
+        return _inflater.Read(_storage, entry.Offset + entry.HeaderLength, entry.Length, _limits.MaxContentLength, cancellationToken);
+    }
+
+    private byte[] Apply(int index, byte[] source, CancellationToken cancellationToken)
+    {
+        var entry = _entries[index];
+        var delta = _inflater.Read(
+            _storage, entry.Offset + entry.HeaderLength, entry.Length, _limits.MaxContentLength, cancellationToken);
+        var content = Delta.Apply(source, delta, _limits.MaxContentLength);
+        AddToTotal(content.Length);
+        return content;
+    }
+
+    /// <summary>Keeps the content of a source, instead of those that will be needed later.</summary>
+    private void Hold(List<Source> sources, int position, byte[] content)
+    {
+        sources[position].Content = content;
+        _heldLength += content.Length;
+        for (var i = 0; i < position && _heldLength > _limits.MaxHeldLength; i++)
+        {
+            Drop(sources[i]);
+        }
+    }
+
+    private void Drop(Source source)
+    {
+        _heldLength -= source.Content?.Length ?? 0;
+        source.Content = null;
+    }
+
+    private static bool IsDelta(in Entry entry) => entry.Kind is PackEntryKind.OffsetDelta or PackEntryKind.ReferenceDelta;
 
     /// <summary>Returns the deltas that can be applied now that an object is known, the one with the most weight at the bottom.</summary>
     private Stack<int>? TakeDeltas(int index)
@@ -301,8 +369,14 @@ internal sealed class PackIndexer : IDisposable
 
             if (findExternal is not null && await findExternal(id, cancellationToken).ConfigureAwait(false) is { } found)
             {
+                // A corrupted object of the repository must not corrupt others.
+                if (ObjectHeader.ComputeId(found.Type, found.Content.Span, _algorithm) != id)
+                {
+                    throw new GitInvalidDataException($"The content of object {id} of the repository is corrupted.");
+                }
+
                 AddEntry(id, found);
-                Resolve(new Source(found.Type, found.Content, 0, TakeDeltas(_entries.Count - 1)!), cancellationToken);
+                Resolve(new Source(_entries.Count - 1, 0, TakeDeltas(_entries.Count - 1)!), cancellationToken);
             }
         }
 
@@ -381,14 +455,25 @@ internal sealed class PackIndexer : IDisposable
         public uint Crc;
         public PackEntryKind Kind;
         public byte HeaderLength;
+        // The base, known from the start for a delta by position, and once applied for a delta by ID.
         public int Base;
         public int FirstChild;
         public int NextSibling;
         public int Weight;
     }
 
-    /// <summary>A rebuilt object, with the deltas that remain to be applied to it.</summary>
-    private sealed record Source(GitObjectType Type, ReadOnlyMemory<byte> Content, int Depth, Stack<int> Deltas);
+    /// <summary>An object with the deltas that remain to be applied to it.</summary>
+    private sealed class Source(int index, int depth, Stack<int> deltas)
+    {
+        public int Index { get; } = index;
+
+        public int Depth { get; } = depth;
+
+        public Stack<int> Deltas { get; } = deltas;
+
+        /// <summary>The content, or null if it must be rebuilt.</summary>
+        public byte[]? Content { get; set; }
+    }
 
     /// <summary>Adds to the pack, and computes the CRC of what is added.</summary>
     private sealed class PackEntryOutput(IPackStorage storage) : Stream

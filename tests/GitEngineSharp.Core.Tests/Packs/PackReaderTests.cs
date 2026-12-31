@@ -105,31 +105,60 @@ public class PackReaderTests
         Assert.True(reader.Read(PackIndexer.HeaderLength, Cancellation).Content.IsEmpty);
     }
 
-    [Fact]
-    public async Task Deepest_chain_is_read_with_little_memory()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Deepest_chain_is_read_with_little_memory(bool usesOffsets, bool startsWithLeaf)
     {
-        // Two deltas on each object: a naive order would hold 4,000 contents of 20 KB.
-        var content = new byte[20_000];
+        // Two deltas on each object, only one of which has others. A naive order would hold 4,000 contents of 5 KB.
+        const int Length = 5_000;
         var builder = new PackBuilder();
-        var position = builder.Add(GitObjectType.Blob, content);
+        var position = builder.Add(GitObjectType.Blob, new byte[Length]);
+        var content = new byte[Length + (2 * PackLimits.MaxDepth)];
+        content.AsSpan(Length).Fill((byte)'a');
+        var totalLength = 0L;
         for (var i = 0; i < PackLimits.MaxDepth; i++)
         {
-            var length = content.Length + (2 * i);
-            var next = builder.AddDelta(position, PackBuilder.CreateAppendingDelta(length, "ab"u8));
-            builder.AddDelta(position, PackBuilder.CreateAppendingDelta(length, BitConverter.GetBytes(i)));
-            position = next;
+            var length = Length + (2 * i);
+            var id = ObjectHeader.ComputeId(GitObjectType.Blob, content.AsSpan(0, length), Sha1);
+            var leaf = PackBuilder.CreateAppendingDelta(length, BitConverter.GetBytes(i));
+            var next = PackBuilder.CreateAppendingDelta(length, "aa"u8);
+            var positions = (startsWithLeaf ? new[] { leaf, next } : [next, leaf])
+                .Select(d => usesOffsets ? builder.AddDelta(position, d) : builder.AddDelta(id, d)).ToList();
+            position = positions[startsWithLeaf ? 1 : 0];
+            totalLength += (3 * length) + 10;
         }
 
-        var pack = builder.Build();
-        var (entries, _, storage) = await ReadAsync(pack, limits: PackLimits.Default with { MaxHeldLength = 120_000 });
+        // With offsets, the order is always right: nothing is rebuilt.
+        var limits = new PackLimits(100_000, MaxHeldLength: 500_000, usesOffsets ? totalLength : 30 * totalLength);
+        var (entries, _, storage) = await ReadAsync(builder.Build(), limits: limits);
 
         Assert.Equal((2 * PackLimits.MaxDepth) + 1, entries.Select(e => e.Id).Distinct().Count());
         using var reader = CreateReader(storage, Sha1, entries);
-        Assert.Equal(content.Length + (2 * PackLimits.MaxDepth), reader.Read(position, Cancellation).Content.Length);
+        Assert.Equal(content, reader.Read(position, Cancellation).Content.ToArray());
 
         // One more level.
-        builder.AddDelta(position, PackBuilder.CreateAppendingDelta(content.Length + (2 * PackLimits.MaxDepth), "x"u8));
+        builder.AddDelta(position, PackBuilder.CreateAppendingDelta(content.Length, "x"u8));
         await AssertRefusedAsync(builder.Build(), "too long");
+    }
+
+    [Fact]
+    public async Task Corrupted_external_base_is_refused()
+    {
+        var builder = new PackBuilder();
+        var id = ObjectHeader.ComputeId(GitObjectType.Blob, "1234"u8, Sha1);
+        builder.AddDelta(id, PackBuilder.CreateAppendingDelta(4, "x"u8));
+        var pack = builder.Build();
+
+        await ReadAsync(pack, findExternal: (_, _) => ValueTask.FromResult<PackObject?>(new(GitObjectType.Blob, "1234"u8.ToArray())));
+        foreach (var wrong in new[] { new PackObject(GitObjectType.Blob, "abcd"u8.ToArray()), new PackObject(GitObjectType.Tree, "1234"u8.ToArray()) })
+        {
+            var error = await Assert.ThrowsAsync<GitInvalidDataException>(
+                () => ReadAsync(pack, findExternal: (_, _) => ValueTask.FromResult<PackObject?>(wrong)));
+            Assert.Contains("corrupted", error.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
