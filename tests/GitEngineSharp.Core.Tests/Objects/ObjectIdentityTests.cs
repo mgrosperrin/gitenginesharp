@@ -31,6 +31,7 @@ public class ObjectIdentityTests
         using var repository = new TestRepository(algorithm);
         var blob = ObjectId.Parse(repository.GitWithInput("x"u8, "hash-object", "-w", "--stdin"));
         var empty = ObjectId.Parse(repository.GitWithInput([], "mktree"));
+        var commit = GitBlob.Create("A commit missing from the repository, as for any submodule"u8.ToArray(), algorithm).Id;
         GitTreeEntry[] entries =
         [
             new("a0", GitFileMode.File, blob),
@@ -39,7 +40,7 @@ public class ObjectIdentityTests
             new("a-b", GitFileMode.SymbolicLink, blob),
             new("ab", GitFileMode.Directory, empty),
             new("\u00e9t\u00e9", GitFileMode.File, blob),
-            new("sub", GitFileMode.Submodule, blob),
+            new("sub", GitFileMode.Submodule, commit),
             new("Z", GitFileMode.File, blob),
         ];
         var input = string.Concat(entries.Select(e =>

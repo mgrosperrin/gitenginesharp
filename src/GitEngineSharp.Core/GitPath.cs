@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace GitEngineSharp;
@@ -74,11 +75,11 @@ public readonly struct GitPath : IEquatable<GitPath>, IComparable<GitPath>
     public override bool Equals([NotNullWhen(true)] object? obj) => obj is GitPath other && Equals(other);
 
     /// <inheritdoc/>
+    /// <remarks>Uses the hash of strings, designed against chosen values that flood a hash table.</remarks>
     public override int GetHashCode()
     {
-        var hash = default(HashCode);
-        hash.AddBytes(Bytes);
-        return hash.ToHashCode();
+        var hash = string.GetHashCode(MemoryMarshal.Cast<byte, char>(Bytes));
+        return int.IsOddInteger(Bytes.Length) ? HashCode.Combine(hash, Bytes[^1]) : hash;
     }
 
     /// <summary>Decodes the path from UTF-8, replacing invalid bytes.</summary>

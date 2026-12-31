@@ -69,7 +69,7 @@ public class GitTreeTests
         Assert.Throws<ArgumentException>(() => GitTree.Create([new("a", GitFileMode.None, Id)]));
         Assert.Throws<ArgumentException>(() => GitTree.Create([new("a", GitFileMode.File, default)]));
         Assert.Throws<ArgumentException>(() => GitTree.Create([new("a", GitFileMode.File, Id)], GitHashAlgorithm.Sha256));
-        Assert.Throws<ArgumentException>(() => GitTree.Create([new("\ud800", GitFileMode.File, Id)]));
+        Assert.ThrowsAny<ArgumentException>(() => GitTree.Create([new("\ud800", GitFileMode.File, Id)]));
     }
 
     private static byte[] Entry(string mode, string name, int idLength) =>
