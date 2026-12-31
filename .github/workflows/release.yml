@@ -40,18 +40,19 @@ jobs:
       - run: dotnet build --configuration Release -p:Version="$VERSION"
         env:
           VERSION: ${{ steps.tag.outputs.version }}
-      - run: dotnet test --no-build --configuration Release
       - name: Check the version of the packages
         run: |
           test -f "artifacts/package/release/GitEngineSharp.Core.$VERSION.nupkg"
           test -f "artifacts/package/release/GitEngineSharp.Client.$VERSION.nupkg"
         env:
           VERSION: ${{ steps.tag.outputs.version }}
+      # Before the tests, which run third-party code: they cannot alter what is published.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
           path: artifacts/package/release/
           if-no-files-found: error
+      - run: dotnet test --no-build --configuration Release
 
   # Runs no code of the repository, and waits for the approval that the environment requires.
   publish:
@@ -75,10 +76,17 @@ jobs:
           token=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https%3A%2F%2Fwww.nuget.org" | jq -er .value)
           echo "::add-mask::$token"
-          key=$(jq -n --arg user "$NUGET_USER" '{username: $user, tokenType: "ApiKey"}' \
-            | curl -sS --fail-with-body -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $token" \
-              --data-binary @- https://www.nuget.org/api/v2/token | jq -er .apiKey)
+          status=$(jq -n --arg user "$NUGET_USER" '{username: $user, tokenType: "ApiKey"}' \
+            | curl -sS -o response.json -w '%{http_code}' -X POST -H "Content-Type: application/json" \
+              -H "Authorization: Bearer $token" --data-binary @- https://www.nuget.org/api/v2/token)
+          if [ "$status" != 200 ]; then
+            echo "::error::nuget.org refused to give a key (HTTP $status). Check the trusted publishing policy."
+            head -c 2000 response.json
+            exit 1
+          fi
+          key=$(jq -er .apiKey response.json)
           echo "::add-mask::$key"
+          rm response.json
           # Core first: Client depends on it.
           for package in packages/GitEngineSharp.Core.*.nupkg packages/GitEngineSharp.Client.*.nupkg; do
             dotnet nuget push "$package" --api-key "$key" --source https://api.nuget.org/v3/index.json --skip-duplicate

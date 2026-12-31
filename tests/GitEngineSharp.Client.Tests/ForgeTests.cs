@@ -57,8 +57,8 @@ public class ForgeTests
         files.AddFile("README.md", "Written by the tests of GitEngineSharp.\n"u8.ToArray());
         files.AddFile("versions/\u00e9t\u00e9.txt", System.Text.Encoding.UTF8.GetBytes($"{version} {DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)}\n"));
 
-        // Large enough to be sent in many pieces.
-        var content = new byte[2_000_000];
+        // Large enough to be sent in several pieces, small enough for years of weekly runs.
+        var content = new byte[200_000];
         Random.Shared.NextBytes(content);
         files.AddFile("random.bin", content);
         var tree = files.Build();

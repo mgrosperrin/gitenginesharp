@@ -16,10 +16,13 @@ Only the maintainer releases. Pushing a tag such as `v1.0.0-alpha.1` on a commit
 
 | Setting | Value |
 |---|---|
-| Environment `nuget` | Approval required, tags `v*` only, variable `NUGET_USER` with the nuget.org profile name |
-| Trusted publishing policy on nuget.org | Repository `mgrosperrin/gitenginesharp`, workflow `release.yml`, environment `nuget` |
+| Tag ruleset on `v*` | Creation, update and deletion restricted, with a bypass for the maintainer only |
+| Environment `nuget` | Approval by the maintainer, tags `v*` only, variable `NUGET_USER` with the nuget.org profile name |
+| Trusted publishing policy on nuget.org | Repository `mgrosperrin/gitenginesharp`, workflow `release.yml`, environment `nuget`, packages `GitEngineSharp.*`, new packages allowed |
 
 No key is stored: nuget.org gives one that lasts an hour to this workflow only.
+
+A tag runs the workflow file of its own commit, which could have been altered if the commit is not on `main`. The tag ruleset prevents it. Before approving, check anyway that the commit of the tag is on `main`.
 
 ## Tests on real servers
 
