@@ -6,13 +6,27 @@ Statut : proposition, à valider avant d'écrire du code. Rédigé le 31 décemb
 
 Une bibliothèque cliente Git écrite entièrement en .NET. Elle ne dépend que de .NET 11 : aucun binaire natif embarqué, aucun appel à un `git` ou un `ssh` installé.
 
-Premier usage visé : une application génère le code d'une autre application, en fait un commit et le pousse vers un dépôt distant, sans rien écrire sur le disque.
+La cible est la bibliothèque complète, version 1.0. Trois usages servent à vérifier que le périmètre est suffisant :
+
+| Usage | Ce qu'il demande au moteur |
+|---|---|
+| **Génération d'applications** : publier du code généré sans rien écrire sur le disque | Commit en mémoire, push |
+| **Calcul de version** à partir de l'historique, comme GitVersion | Tags, branches, parcours de l'historique, base commune, distance entre commits |
+| **Gestion du travail** : mettre à jour la branche courante par rapport à `main` | Fetch, copie de travail, fusion, regroupement de commits, rebase, conflits, push forcé protégé |
+
+La bibliothèque fournit les fonctions Git. Les règles propres à chaque application, comme le calcul du numéro de version, restent dans l'application.
 
 ### Hors périmètre
 
 - La CLI Git et un serveur Git. Le découpage ne les empêche pas, mais aucun code ni aucune abstraction n'est ajouté en prévision.
-- L'exécution de programmes externes : hooks, filtres `clean`/`smudge`, credential helpers, pilotes de diff ou de merge. Les lancer réintroduirait une dépendance à la machine.
+- L'exécution de programmes externes : hooks, filtres `clean`/`smudge`, credential helpers, pilotes de diff ou de merge. Les lancer réintroduirait une dépendance à la machine. Ce choix vaut pour le moment et pourra être revu.
 - Git LFS, qui est un protocole distinct de Git.
+
+Effets visibles de l'exclusion des programmes externes :
+
+- un commit ou un rebase ne déclenche pas les hooks du dépôt, comme `pre-commit` ou `commit-msg` ;
+- un fichier soumis à un filtre externe configuré provoque une erreur explicite au checkout et à l'ajout, plutôt qu'un contenu faux. C'est le cas des dépôts Git LFS ;
+- la conversion des fins de ligne fonctionne, car Git la gère lui-même.
 
 ### Ce que veut dire « 100 % compatible »
 
@@ -32,7 +46,9 @@ Les packs ne seront pas identiques octet par octet à ceux de Git : le format ne
 | Plateforme | `net11.0` uniquement |
 | Packages | `GitEngineSharp.Core` et `GitEngineSharp.Client` |
 | Transport | HTTPS avec jeton d'abord ; SSH plus tard, derrière la même abstraction |
-| Ordre | Créer et pousser, puis lire, puis disque, copie de travail et fusion |
+| Périmètre de référence | La version 1.0 ; les lots ne fixent qu'un ordre de construction |
+| Forges testées | GitHub et Azure DevOps |
+| Hooks et filtres externes | Exclus pour le moment |
 | Hachage | SHA-1 et SHA-256 prévus dès le type `ObjectId` |
 | Git officiel | Référence dans les tests, jamais utilisé à l'exécution |
 | Licence | MIT, déjà en place |
@@ -100,6 +116,10 @@ public interface IGitConnection : IAsyncDisposable
 
 HTTP fait une requête par échange ; SSH garderait un canal ouvert. Le contrat est vérifié dès le lot 1 par deux implémentations : HTTPS et un transport de test en mémoire. Il reste interne jusqu'à l'arrivée de SSH, pour ne pas figer trop tôt une API publique.
 
+### Dépôt en mémoire et dépôt sur disque
+
+Les objets et les références sont lus à travers deux abstractions, chacune avec une version en mémoire et une version sur disque. L'historique, la base commune, la fusion et le rebase s'appuient dessus : ils fonctionnent donc aussi **sans copie de travail**. Seuls l'index, le status et le checkout exigent un disque.
+
 ### API visée pour le lot 1
 
 Esquisse, à ajuster pendant l'implémentation :
@@ -140,6 +160,10 @@ Tout ce qui vient du réseau ou d'un dépôt est considéré comme hostile.
 | Fuite du jeton | Jamais dans les logs, les exceptions ou `ToString()` ; envoyé uniquement à l'origine configurée |
 | Redirection malveillante | Suivie sur la première requête seulement ; jamais de HTTPS vers HTTP ; pas de jeton vers une autre origine |
 | Connexion en clair | HTTP refusé par défaut |
+| Checkout hors du dépôt via un lien symbolique | Vérification de chaque dossier parent avant écriture |
+| Perte de travail local | Checkout, fusion et rebase refusés s'ils écrasent des modifications non enregistrées |
+| Push forcé qui efface le travail d'un autre | Toujours lié à l'état attendu de la branche ; pas de push forcé sans condition |
+| Configuration hostile d'un dépôt | Aucun programme lancé ; propriétaire du dépôt vérifié, comme `safe.directory` |
 | Texte hostile du serveur | Messages exposés comme données non fiables, caractères de contrôle neutralisés |
 
 Le SHA-1 rapide de .NET est réservé aux sommes de contrôle des packs, qui ne servent pas à identifier un objet. Git autorise la même distinction.
@@ -151,28 +175,76 @@ Le SHA-1 rapide de .NET est réservé aux sommes de contrôle des packs, qui ne 
 - Compression en parallèle des objets volumineux si les mesures le justifient.
 - Les deltas ne sont pas produits au lot 1 : le protocole ne les exige pas. Le pack est plus gros mais valide.
 
-Mesures avec BenchmarkDotNet sur trois jeux : 100 fichiers, 10 000 petits fichiers, un fichier de 500 Mo. Le premier relevé sert de référence. Les objectifs chiffrés seront fixés ensuite, en comparant à `git` et à LibGit2Sharp dans le seul projet de benchmark.
+- Le parcours de l'historique utilise le `commit-graph` de Git quand il est présent.
+
+Mesures avec BenchmarkDotNet : push de 100 fichiers, de 10 000 petits fichiers et d'un fichier de 500 Mo ; parcours de 100 000 commits ; status sur 50 000 fichiers. Le premier relevé sert de référence. Les objectifs chiffrés seront fixés ensuite, en comparant à `git` et à LibGit2Sharp dans le seul projet de benchmark.
 
 En cas de conflit entre vitesse et sécurité, la sécurité l'emporte : la détection de collision n'est pas désactivable.
 
-## 7. Lots
+## 7. Périmètre de la version 1.0 et lots
 
-Chaque lot donne une préversion NuGet utilisable.
+L'ordre des lots suit les dépendances techniques. Chacun donne une préversion NuGet utilisable, mais seule la version 1.0 couvre les trois usages de façon stable.
 
 | Lot | Contenu | Terminé quand |
 |---|---|---|
 | **1. Créer et pousser** (0.1) | Objets, commit en mémoire, écriture de pack, push HTTPS | Une application publie deux versions successives sur un vrai serveur, sans disque |
-| **2. Lire** (0.2) | Protocole v2, fetch et clone en mémoire, avec historique limité si besoin, lecture de packs et deltas, historique | On modifie un seul fichier d'un dépôt existant et on le pousse |
-| **3. Dépôt sur disque** (0.3) | Objets libres, index de packs, références (fichiers et `reftable`), configuration, verrous | `git` et GitEngineSharp utilisent tour à tour le même dépôt |
-| **4. Copie de travail** (0.4) | Index, status, checkout, `.gitignore`, `.gitattributes` | Même `status` que Git sur les dépôts de test |
-| **5. Comparer et fusionner** (0.5) | Diff, base commune, fusion à trois voies, conflits | Mêmes arbres que Git sur le corpus de fusions |
-| **6. Stabiliser** (1.0) | API figée, deltas à l'écriture, documentation, revue de sécurité | Aucun changement d'API entre deux préversions |
+| **2. Lire et parcourir** (0.2) | Fetch et clone en mémoire, lecture de packs et deltas, tags, historique, base commune | On modifie un seul fichier d'un dépôt distant et on le pousse |
+| **3. Dépôt sur disque** (0.3) | Objets libres, index de packs, références, reflog, configuration, verrous | Git et GitEngineSharp utilisent tour à tour le même dépôt |
+| **4. Copie de travail** (0.4) | Index, status, checkout, `.gitignore`, `.gitattributes`, fins de ligne | Même status que Git sur les dépôts de test |
+| **5. Comparer et fusionner** (0.5) | Diff, renommages, fusion à trois voies, conflits | Mêmes arbres et mêmes conflits que Git sur le corpus de fusions |
+| **6. Réécrire l'historique** (0.6) | Cherry-pick, revert, regroupement de commits, rebase, reprise après conflit | Mêmes arbres que Git sur le corpus de rebases, conflits compris |
+| **7. Stabiliser** (1.0) | API figée, deltas à l'écriture, documentation, revue de sécurité | Les trois usages ont chacun un exemple complet, testé en CI |
 
-Ensuite, selon le besoin : SSH, signature des commits, sous-modules, clone partiel.
+Le calcul de version est couvert à la fin du lot 3, la gestion du travail à la fin du lot 6.
+
+### Lot 2 : lire et parcourir
+- Fetch et clone, complets ou limités en profondeur.
+- Protocole v2, avec repli sur le protocole d'origine pour les serveurs qui ne le proposent pas.
+- Tags légers et annotés : lecture, création, push, suppression.
+- Parcours par date, par ordre topologique ou en ne suivant que le premier parent ; bornes et filtre par chemin.
+- Base commune entre deux commits, y compris quand il y en a plusieurs.
+- Distance entre un commit et un tag, et tag le plus proche (équivalent de `git describe`).
+- **Historique tronqué** : signalé explicitement. Beaucoup de CI ne récupèrent que les derniers commits, ce qui donnerait un numéro de version faux sans avertissement.
+- Push forcé protégé, équivalent de `--force-with-lease`.
+
+### Lot 3 : dépôt sur disque
+- Création et ouverture, y compris un dossier `.git` partagé entre plusieurs copies de travail (*worktrees*).
+- `HEAD` détaché, fréquent en CI.
+- Références en fichiers, `packed-refs` et `reftable` ; reflog écrit à chaque déplacement de branche.
+- Lecture de la configuration système, utilisateur et dépôt, avec les inclusions.
+- Relations de suivi entre branches locales et distantes.
+- Verrous et écritures atomiques compatibles avec un Git exécuté en parallèle.
+
+### Lot 4 : copie de travail
+- Lecture et écriture de l'index, ajout et retrait de fichiers, commit depuis l'index.
+- Changement de branche et `reset`, sans perte de modifications locales.
+- Particularités de Windows et macOS : casse, liens symboliques, droit d'exécution, normalisation Unicode.
+
+### Lot 5 : comparer et fusionner
+- Diff entre arbres, index et copie de travail ; diff de texte.
+- Détection des renommages, avec les seuils par défaut de Git.
+- Fusion avec avance rapide, commit de fusion ou regroupement en un seul commit (`--squash`).
+- Conflits exposés comme des données, et écrits dans l'index et les fichiers comme le fait Git.
+
+### Lot 6 : réécrire l'historique
+- Cherry-pick et revert.
+- Rebase sur une autre branche, y compris avec `--onto`.
+- Rebase piloté par une liste d'opérations fournie par l'application : garder, changer le message, regrouper, supprimer, réordonner.
+- Commits déjà présents dans la branche cible ignorés, comme le fait Git.
+- Arrêt sur conflit, puis reprise, saut du commit ou abandon avec retour à l'état initial.
+- **Reprise croisée avec Git** : un rebase, une fusion ou un cherry-pick arrêté par GitEngineSharp peut être repris par `git`, et inversement. Les fichiers d'état concernés sont peu documentés : leur format sera établi par observation et vérifié sur plusieurs versions de Git. Si l'état contient une instruction non prise en charge, comme `exec`, la reprise est refusée sans rien modifier.
+
+Rebase et cherry-pick existent aussi en mémoire : l'application peut savoir s'il y aura un conflit avant de toucher à la copie de travail.
+
+### Signature des commits
+La vérification et la création passent par une fonction fournie par l'application, puisque lancer `gpg` est exclu. Si la configuration du dépôt exige une signature et qu'aucune fonction n'est fournie, le commit échoue avec une erreur explicite.
+
+### Après la version 1.0
+SSH, stash, sous-modules (reconnus et préservés, mais pas mis à jour), clone partiel, hooks et filtres si le besoin se confirme.
 
 ## 8. Lot 1 en détail
 
-Chaque étape correspond à une pull request, tests compris.
+Chaque étape correspond à une pull request, tests compris. Les lots suivants seront détaillés de la même façon avant leur démarrage.
 
 ### 1.1 Socle
 - Solution, deux bibliothèques, projets de tests et de benchmark.
@@ -231,7 +303,9 @@ Le lot 2 lève ces trois limites.
 1. **Unitaires** : formats, cas limites, entrées invalides.
 2. **Croisés** : GitEngineSharp écrit et Git vérifie, puis l'inverse, sur la plus ancienne version de Git retenue et la plus récente.
 3. **Fuzzing** : aucune entrée ne doit provoquer de boucle, de plantage ou d'allocation non bornée.
-4. **Forges réelles** : exécution planifiée sur des dépôts dédiés, hors des pull requests pour ne pas exposer de jeton.
+4. **Forges réelles** : GitHub et Azure DevOps, en exécution planifiée sur des dépôts dédiés, hors des pull requests pour ne pas exposer de jeton.
+5. **Scénarios** : un exemple par usage (génération, version, gestion du travail), exécuté en CI dès que son dernier lot est livré.
+6. **Reprise croisée** : une opération arrêtée sur conflit par un outil est terminée par l'autre, dans les deux sens.
 
 ## 10. Risques
 
@@ -239,11 +313,17 @@ Le lot 2 lève ces trois limites.
 |---|---|
 | `sha1dc` en C# trop lent | Mesurer dès l'étape 1.2 ; vectoriser la vérification ; hacher plusieurs objets en parallèle |
 | Écarts de comportement entre forges | Tests sur de vraies forges avant la version 0.1 |
+| Fusions différentes de celles de Git | Corpus de fusions réelles rejouées par les deux moteurs ; tout écart bloque la CI |
+| Fichiers d'état du rebase modifiés par une nouvelle version de Git | Tests croisés sur la version la plus récente ; état inconnu refusé |
+| Azure DevOps sans protocole v2 (non vérifié) | Protocole d'origine pris en charge dès le lot 2 |
 | Contamination par la GPL | Règle de la section 2, rappelée dans `CONTRIBUTING.md` et vérifiée en revue |
 | Ampleur de « 100 % compatible » | Compatibilité garantie par fonction livrée, avec un tableau public des fonctions prises en charge |
 
 ## 11. Points à trancher
 
-1. **Forges à tester en priorité** : GitHub, GitLab, Azure DevOps, autre ? Hypothèse retenue : GitHub et GitLab.
-2. **Arborescence complète au lot 1** : est-ce suffisant pour l'application de génération ? Sinon, une partie du lot 2 passe avant la version 0.1.
-3. **Programmes externes** (hooks, filtres) : confirmer qu'ils restent exclus. C'est la seule limite volontaire à la compatibilité avec Git sur une copie de travail.
+Réglés : les usages visés, les forges (GitHub et Azure DevOps) et l'exclusion des hooks et filtres.
+
+Hypothèses retenues, à confirmer :
+
+1. **Reprise croisée avec Git** : incluse au lot 6. Les utilisateurs auront souvent Git ou un IDE ouvert sur le même dépôt. La retirer simplifierait le lot, mais un rebase commencé d'un côté ne pourrait plus être terminé de l'autre.
+2. **Stash et sous-modules** : reportés après la version 1.0. Sans stash, l'outil de gestion du travail demande une copie de travail propre avant un rebase.
