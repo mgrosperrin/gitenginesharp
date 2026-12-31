@@ -20,6 +20,7 @@ internal static class FeatureText
         GitFeature.SparseIndex => "A sparse index",
         GitFeature.RebaseInstruction => "This rebase instruction",
         GitFeature.RepositoryFormat => "This repository format",
+        GitFeature.WorkingTreeEncoding => "This encoding of files",
         _ => throw new ArgumentOutOfRangeException(nameof(feature)),
     };
 

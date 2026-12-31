@@ -84,6 +84,7 @@ internal sealed class TestRepository : IDisposable
 
         start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
         start.Environment["GIT_CONFIG_GLOBAL"] = _emptyConfig;
+        start.Environment["GIT_ATTR_NOSYSTEM"] = "1";
         start.Environment["GIT_TERMINAL_PROMPT"] = "0";
         start.Environment["LC_ALL"] = "C";
         start.Environment["GIT_AUTHOR_NAME"] = "Author";

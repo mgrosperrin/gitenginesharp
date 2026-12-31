@@ -71,8 +71,9 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 |---|---|---|---|
 | SSH, `git://` or remote-helper origin (URL evaluated after `insteadOf`, `pushInsteadOf` and `pushurl`) | Fetch, clone, push | No | |
 | Origin designated by a local path or `file://` | Fetch, clone, push | No | |
-| Git LFS (`filter=lfs`), even if LFS is not installed | Checkout, add, in-memory commit | **Yes** | Content is read and written as is: pointer on checkout, full file stored in Git on add |
-| Other external filter | Checkout, add | **Yes** | Content not transformed, even if the filter is declared as required |
+| Git LFS (`filter=lfs`), even if LFS is not installed. Adding a pointer is accepted | Checkout, add, in-memory commit | **Yes** | Content is read and written as is: pointer on checkout, full file stored in Git on add |
+| Other external filter. In memory, any name; on disk, only if the configuration defines a command for the operation or declares the filter as required | Checkout, add, in-memory commit | **Yes** | Content not transformed, even if the filter is declared as required |
+| `working-tree-encoding` with an encoding that .NET lacks or converts differently from Git, such as SHIFT-JIS | Checkout, add | No | |
 | Active hook that the operation should trigger | Commit, merge, rebase, checkout, push | **Yes** | Hook not run |
 | External diff or merge driver | Diff, merge, rebase | **Yes** | Built-in engine used |
 | Signature required but no signing function supplied | Commit, tag, rebase | **Yes** | Object created without a signature |
@@ -81,10 +82,11 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 | Unsupported rebase instruction, such as `exec` | Resuming the rebase | No | |
 | Unknown extension or format version | Opening the repository | No | |
 
-Three clarifications:
+Four clarifications:
 
 - Reading a raw object by its ID always returns its exact content, including an LFS pointer: that is what Git stored.
 - An option that only speeds Git up, such as `fsmonitor`, is ignored without an error, because the result stays the same. An unknown configuration key is ignored, as in Git.
+- An in-memory commit is checked by `GitTreeBuilder`, with its own options, against the `.gitattributes` files of the tree being built. Files identical to those of the original commit are left alone. There is no repository configuration in memory: line endings and encodings are not converted.
 - Ignoring LFS on add can bring large files into the history. The documentation of the option must say so.
 
 At the start of each phase, the Git options that affect the shipped features are inventoried. Each one is either supported, reported with an error, or classified as having no effect on the result. A test covers each error case.

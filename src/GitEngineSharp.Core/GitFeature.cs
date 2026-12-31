@@ -55,4 +55,9 @@ public enum GitFeature
 
     /// <summary>A repository whose format version or extension is unknown.</summary>
     RepositoryFormat,
+
+    /// <summary>
+    /// An encoding of the attribute "working-tree-encoding" that .NET does not provide, or that it does not convert exactly like Git.
+    /// </summary>
+    WorkingTreeEncoding,
 }
