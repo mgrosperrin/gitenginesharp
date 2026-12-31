@@ -74,20 +74,21 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 | Origin whose configured URL uses HTTP without encryption, unless `GitHttpOptions.AllowUnencryptedHttp` is set | Fetch, push | No | |
 | Setting that changes an exchange: `http.*` such as `proxy`, `extraHeader` or `sslCAInfo` (unless the application gives its `HttpClient`), `protocol.*.allow=never`, `transfer.credentialsInUrl=die`, `fsckObjects`, server or push options, `mirror`, `push.followTags`, `remote.<name>.push`, several push URLs, submodules to process | Fetch, push | No | |
 | Files to write in the working directory | Clone to the disk, unless it is bare or `WithoutFiles` is set | No | |
-| Git LFS (`filter=lfs`), even if LFS is not installed. Adding a pointer is accepted | Checkout, add, in-memory commit | **Yes** | Content is read and written as is: pointer on checkout, full file stored in Git on add |
-| Other external filter. In memory, any name; on disk, only if the configuration defines a command for the operation or declares the filter as required | Checkout, add, in-memory commit | **Yes** | Content not transformed, even if the filter is declared as required |
-| `working-tree-encoding` with an encoding that .NET lacks or converts differently from Git, such as SHIFT-JIS | Checkout, add | No | |
+| Git LFS (`filter=lfs`), even if LFS is not installed. Adding a pointer is accepted | Checkout, add, in-memory commit, status of a file that may have changed | **Yes** | Content is read and written as is: pointer on checkout, full file stored in Git on add |
+| Other external filter. In memory, any name; on disk, only if the configuration defines a command for the operation or declares the filter as required | Checkout, add, in-memory commit, status of a file that may have changed | **Yes** | Content not transformed, even if the filter is declared as required |
+| `working-tree-encoding` with an encoding that .NET lacks or converts differently from Git, such as SHIFT-JIS | Checkout, add, status of a file that may have changed | No | |
 | Active hook that the operation should trigger | Commit, merge, rebase, checkout, fetch, push | **Yes** | Hook not run |
 | External diff or merge driver | Diff, merge, rebase | **Yes** | Built-in engine used |
 | Signature required but no signing function supplied | Commit, tag, rebase | **Yes** | Object created without a signature |
-| Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading | **Yes** | Original objects used |
+| Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading, status | **Yes** | Original objects used |
 | Partial clone, sparse checkout, split or sparse index | Those whose result depends on it | No | |
 | Unsupported rebase instruction, such as `exec` | Resuming the rebase | No | |
 | Unknown extension or format version | Opening the repository | No | |
 
-Four clarifications:
+Five clarifications:
 
 - Reading a raw object by its ID always returns its exact content, including an LFS pointer: that is what Git stored.
+- The status does not examine the files of submodules before phase 7: it reports `NotExamined`, never "unchanged", unless the `ignore` settings hide these changes.
 - An option that only speeds Git up, such as `fsmonitor`, is ignored without an error, because the result stays the same. An unknown configuration key is ignored, as in Git.
 - An in-memory commit is checked by `GitTreeBuilder`, with its own options, against the `.gitattributes` files of the tree being built. Files identical to those of the original commit are left alone. There is no repository configuration in memory: line endings and encodings are not converted.
 - Ignoring LFS on add can bring large files into the history. The documentation of the option must say so.

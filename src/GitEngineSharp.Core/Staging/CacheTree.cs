@@ -156,6 +156,9 @@ internal sealed class CacheTree
         }
     }
 
+    /// <summary>Gives a subdirectory, or null if nothing is known about it.</summary>
+    public CacheTree? FindChild(GitPath name) => Find(name.Bytes) is >= 0 and var position ? _children[position].Tree : null;
+
     /// <summary>Gives a subdirectory, which is created if needed.</summary>
     public CacheTree GetChild(GitPath name)
     {

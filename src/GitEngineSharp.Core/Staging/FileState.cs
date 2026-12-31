@@ -19,7 +19,7 @@ internal readonly record struct FileState(GitFileMode Mode, FileStamp Stamp)
                 var attributes when attributes.HasFlag(FileAttributes.Directory) => GitFileMode.Directory,
                 _ => !OperatingSystem.IsWindows() && file.UnixFileMode.HasFlag(UnixFileMode.UserExecute) ? GitFileMode.Executable : GitFileMode.File,
             };
-            return mode == GitFileMode.None ? null : new FileState(mode, FileStamp.Create(file));
+            return mode == GitFileMode.None ? null : new FileState(mode, FileStamp.Create(file, mode));
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {

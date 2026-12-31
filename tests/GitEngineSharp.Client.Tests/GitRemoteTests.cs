@@ -312,6 +312,7 @@ public class GitRemoteTests
         Assert.Contains($"```csharp\n{GetRegion(source, "edit")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "compare")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "disk")}\n{GetRegion(source, "synchronize")}\n```", readme, StringComparison.Ordinal);
+        Assert.Contains($"```csharp\n{GetRegion(source, "status")}\n```", readme, StringComparison.Ordinal);
         using (var example = ReadmeExample.Connect("token"))
         {
             Assert.True(example.IsPushSupported);
@@ -332,6 +333,8 @@ public class GitRemoteTests
         using var origin = GitRemote.Open(local, httpOptions: new GitHttpOptions { HttpClient = client });
         await ReadmeExample.SynchronizeAsync(local, origin, Cancellation);
         Assert.Equal(repository.Git("rev-parse", "main"), repository.Git("rev-parse", "copy-of-main"));
+
+        ReadmeExample.ReadStatus(path, Cancellation);
     }
 
     [Theory]

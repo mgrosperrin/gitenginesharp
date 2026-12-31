@@ -35,6 +35,11 @@ internal sealed class StagingIndex
     /// <summary>The conflicts that were resolved, or null if none was recorded.</summary>
     public ResolveUndo? ResolveUndo { get; set; }
 
+    /// <summary>
+    /// Whether the file contains caches that this library does not read, such as that of the untracked files. Writing the index loses them.
+    /// </summary>
+    public bool HasOtherCaches { get; init; }
+
     /// <summary>Whether the content is no longer that of the file.</summary>
     public bool IsChanged { get; private set; }
 

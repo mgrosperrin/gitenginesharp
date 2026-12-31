@@ -65,6 +65,14 @@ internal sealed class FileConversion
 
     private string ShownPath => UntrustedText.Neutralize(_path.ToString());
 
+    /// <summary>
+    /// Whether adding the file stores its content as it is, according to statistics that do not need the whole content in memory. False if
+    /// this is not known.
+    /// </summary>
+    /// <param name="measure">Computes the statistics of the content. Not called if they are useless.</param>
+    public bool IsKeptByAdd(Func<TextStatistics> measure) =>
+        !_hasIdent && _encodingName is null && (_lineEndings is null || _lineEndings.IsKeptByAdd(measure()));
+
     /// <summary>Records what prevents the file from being added.</summary>
     /// <param name="support">The operation.</param>
     /// <param name="isLfsContent">Whether the file is what Git LFS would store in Git, such as a pointer.</param>

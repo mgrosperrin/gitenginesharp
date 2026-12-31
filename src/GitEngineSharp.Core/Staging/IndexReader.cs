@@ -56,6 +56,7 @@ internal sealed class IndexReader
         var entries = ReadEntries(cancellationToken);
         CacheTree? cacheTree = null;
         ResolveUndo? resolveUndo = null;
+        var hasOtherCaches = false;
         while (_position < _end)
         {
             var (name, data) = ReadExtension();
@@ -70,6 +71,9 @@ internal sealed class IndexReader
             else
             {
                 CheckIgnored(name);
+
+                // Those are only tables of positions, which Git writes in any large index.
+                hasOtherCaches |= !name.SequenceEqual("EOIE"u8) && !name.SequenceEqual("IEOT"u8);
             }
         }
 
@@ -85,6 +89,7 @@ internal sealed class IndexReader
             Fingerprint = new IndexFingerprint(checksum, _content.Length, modificationTime),
             CacheTree = cacheTree?.Matches(entries) == true ? cacheTree : null,
             ResolveUndo = resolveUndo,
+            HasOtherCaches = hasOtherCaches,
         };
     }
 

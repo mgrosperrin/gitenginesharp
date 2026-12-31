@@ -8,6 +8,9 @@ internal sealed class LineEndings(bool isAutomatic, bool usesCrlf)
     /// <summary>Whether a checkout can change contents.</summary>
     public bool UsesCrlf => usesCrlf;
 
+    /// <summary>Whether the content that has these statistics is stored as it is, whatever the index has.</summary>
+    public bool IsKeptByAdd(TextStatistics content) => content.CrlfCount == 0 || (isAutomatic && content.IsBinary);
+
     /// <summary>Replaces CRLF by LF.</summary>
     /// <param name="content">The content of the working tree.</param>
     /// <param name="readIndexed">
@@ -29,7 +32,7 @@ internal sealed class LineEndings(bool isAutomatic, bool usesCrlf)
             CheckReversible(before, isConverted, irreversible);
         }
 
-        return isConverted ? RemoveCarriageReturns(content.Span, content.Length - before.CrlfCount) : content;
+        return isConverted ? RemoveCarriageReturns(content.Span, content.Length - (int)before.CrlfCount) : content;
     }
 
     /// <summary>Replaces LF by CRLF, if the working tree uses them.</summary>
@@ -42,7 +45,7 @@ internal sealed class LineEndings(bool isAutomatic, bool usesCrlf)
         }
 
         var statistics = TextStatistics.Measure(content.Span);
-        return IsChangedByCheckout(statistics) ? AddCarriageReturns(content.Span, statistics.LfCount) : content;
+        return IsChangedByCheckout(statistics) ? AddCarriageReturns(content.Span, (int)statistics.LfCount) : content;
     }
 
     private static bool HasCrlf(ReadOnlyMemory<byte>? content) =>

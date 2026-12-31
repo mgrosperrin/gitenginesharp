@@ -40,14 +40,16 @@ internal readonly record struct FileStamp
     public uint Size { get; init; }
 
     /// <summary>Reads the properties of a file, which must exist. A symbolic link is not followed.</summary>
-    public static FileStamp Create(FileInfo file)
+    /// <param name="file">The file.</param>
+    /// <param name="mode">What it is.</param>
+    public static FileStamp Create(FileInfo file, GitFileMode mode)
     {
         var (seconds, nanoseconds) = Split(file.LastWriteTimeUtc);
         var stamp = new FileStamp
         {
             ModificationSeconds = seconds,
             ModificationNanoseconds = nanoseconds,
-            Size = TruncateSize(GetLength(file)),
+            Size = TruncateSize(GetLength(file, mode)),
         };
         if (OperatingSystem.IsWindows())
         {
@@ -73,15 +75,15 @@ internal readonly record struct FileStamp
         return size == 0 && length != 0 ? 0x80000000 : size;
     }
 
-    private static long GetLength(FileInfo file)
+    private static long GetLength(FileInfo file, GitFileMode mode)
     {
         // Git uses the size of the target. .NET gives none on Windows, nor for a link to a directory.
-        if (file.LinkTarget is { } target)
+        if (mode == GitFileMode.SymbolicLink && file.LinkTarget is { } target)
         {
             // Bytes that are not valid UTF-8 were replaced, and their number is lost.
             return target.Contains('\uFFFD', StringComparison.Ordinal) ? 0 : Encoding.UTF8.GetByteCount(target);
         }
 
-        return file.Attributes.HasFlag(FileAttributes.Directory) ? 0 : file.Length;
+        return mode == GitFileMode.Directory ? 0 : file.Length;
     }
 }

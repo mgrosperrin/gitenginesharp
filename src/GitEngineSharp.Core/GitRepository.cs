@@ -4,6 +4,7 @@ using GitEngineSharp.History;
 using GitEngineSharp.Packs;
 using GitEngineSharp.References;
 using GitEngineSharp.Repositories;
+using GitEngineSharp.WorkingTree;
 
 namespace GitEngineSharp;
 
@@ -84,6 +85,12 @@ public sealed class GitRepository : IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Whether <see cref="GetStatus"/> can work. False if there is no working directory, or in the same cases as
+    /// <see cref="IsHistorySupported"/>. The files are not examined: one of them can still need a feature that is not supported.
+    /// </summary>
+    public bool IsStatusSupported => WorkingDirectory is not null && IsHistorySupported;
 
     internal IRepositoryObjects Objects { get; }
 
@@ -336,6 +343,35 @@ public sealed class GitRepository : IDisposable
             options.RenameDetection == GitRenameDetection.RenamesAndCopies, options.MinimumSimilarity, options.RenameLimit);
         var detector = new RenameDetector(this, settings);
         return new GitFileChanges(detector.Detect(changes, cancellationToken), detector.IsLimited);
+    }
+
+    /// <summary>Compares the last commit, the index and the working directory, like "git status".</summary>
+    /// <param name="options">What to look for, or null for the default choices of Git.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The state of the working directory.</returns>
+    /// <remarks>
+    /// Unlike Git, which only prints a warning, this method fails if a file or a directory cannot be read. This includes a path that is too
+    /// long for the system, 4096 bytes from the root of the disk on Linux, and on Linux a name that is not valid UTF-8.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The options ask for the ignored files without the untracked ones.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// The repository replaces objects, the index is split or sparse, a sparse checkout is active, or a file that may have changed needs a
+    /// filter or an encoding that is not supported. See <see cref="GitRepositoryOptions"/>.
+    /// </exception>
+    /// <exception cref="GitException">
+    /// The repository is bare or in memory, or something in it is invalid, such as the index or ".gitmodules".
+    /// </exception>
+    /// <exception cref="IOException">A file or a directory cannot be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">A file or a directory cannot be read.</exception>
+    public GitStatus GetStatus(GitStatusOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        if (Disk is not { WorkTree: not null } disk)
+        {
+            throw new GitException("The repository has no working directory: it is bare or in memory.");
+        }
+
+        CheckHistory().ThrowIfUnsupported();
+        return new StatusReader(disk, Objects, References).Read(options ?? new GitStatusOptions(), cancellationToken);
     }
 
     /// <summary>Closes the files and releases the memory. The repository must no longer be used.</summary>
