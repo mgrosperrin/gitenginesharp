@@ -152,6 +152,7 @@ public class ProtocolTests
     [InlineData("ok refs/heads/a|ok refs/heads/b")]
     [InlineData("unpack ok|option refname x|ok refs/heads/a|ok refs/heads/b")]
     [InlineData("unpack ok|ok refs/heads/a|option new-oid x|ok refs/heads/b")]
+    [InlineData("unpack ok|ok refs/heads/a|option refname ../../x|ok refs/heads/b")]
     [InlineData("unpack ok|no refs/heads/a|ok refs/heads/b")]
     [InlineData("")]
     public async Task Reports_that_do_not_match_the_request_are_refused(string lines)
@@ -184,6 +185,73 @@ public class ProtocolTests
 
         Assert.Equal(ends.Length, messages.GetLines().Count(line => line == "bye"));
         Assert.Contains("The server reported an error: late", messages.GetLines());
+    }
+
+    [Fact]
+    public async Task Push_goes_through_the_transport_contract()
+    {
+        byte[] report = [.. Packet([1, .. Packet("unpack ok"), .. Packet("ok refs/heads/a"), .. Flush]), .. Flush];
+        using var response = new MemoryStream(report);
+        var transport = new InMemoryTransport([.. Packet($"{A} refs/heads/a\0{All}"), .. Flush], response);
+
+        await using var connection = await transport.ConnectAsync(GitService.ReceivePack, Cancellation);
+        var server = await ReferenceAdvertisement.ReadAsync(new PacketReader(connection.Advertisement), Cancellation);
+        var request = PushRequest.Create(server, [new("refs/heads/a", server.References["refs/heads/a"], ObjectId.Parse(B))], []);
+        var result = await PushReport.ReadAsync(
+            await connection.ExchangeAsync(request.WriteAsync, Cancellation), request, new ServerMessages(), Cancellation);
+
+        Assert.Null(Assert.Single(result.Commands).Error);
+        Assert.Equal(GitService.ReceivePack, transport.Service);
+        var command = Packet($"{A} {B} refs/heads/a\0 report-status-v2 side-band-64k agent=GitEngineSharp");
+        Assert.Equal([.. command, .. Flush], transport.Request![..(command.Length + 4)]);
+        Assert.Equal("PACK"u8, transport.Request.AsSpan(command.Length + 4, 4));
+    }
+
+    [Fact]
+    public async Task Cancellation_after_a_complete_report_does_not_hide_it()
+    {
+        var pipe = new Pipe();
+        await pipe.Writer.WriteAsync(Packet([1, .. Packet("unpack ok"), .. Packet("ok refs/heads/a"), .. Flush]), Cancellation);
+        var request = await CreateRequestAsync(All, new PushCommand("refs/heads/a", default, ObjectId.Parse(A)));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
+
+        // The server applied the push, then a slow hook keeps the connection open.
+        var reading = PushReport.ReadAsync(pipe.Reader, request, new ServerMessages(), cancellation.Token).AsTask();
+        await Task.Delay(50, Cancellation);
+        Assert.False(reading.IsCompleted);
+        await cancellation.CancelAsync();
+
+        Assert.Null(Assert.Single((await reading).Commands).Error);
+    }
+
+    [Fact]
+    public async Task Report_is_bounded()
+    {
+        var line = Packet($"option refname refs/{new string('a', 60_000)}");
+        byte[] pair = [.. Packet("ok refs/heads/a"), .. line];
+        var report = Packet("unpack ok").Concat(Enumerable.Repeat(pair, 400).SelectMany(p => p)).ToArray();
+        byte[] response = [.. report.Chunk(65_000).SelectMany(c => Packet([1, .. c]))];
+
+        var error = await Assert.ThrowsAsync<GitInvalidDataException>(() => ReadReportAsync(response, new ServerMessages()));
+
+        Assert.Contains("too long", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Very_large_push_is_reported_quickly()
+    {
+        var names = Enumerable.Range(0, 100_000).Select(i => $"refs/tags/{i}").ToList();
+        var request = await CreateRequestAsync(All, [.. names.Select(n => new PushCommand(n, default, ObjectId.Parse(A)))]);
+        var report = Packet("unpack ok").Concat(names.SelectMany(n => Packet($"ok {n}\n"))).Concat(Flush);
+        byte[] response = [.. report.Chunk(65_000).SelectMany(c => Packet([1, .. c])), .. Flush];
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await PushReport.ReadAsync(
+            PipeReader.Create(new ReadOnlySequence<byte>(response)), request, new ServerMessages(), Cancellation);
+
+        // Far from the minutes that a quadratic search would take, even on a slow machine.
+        Assert.InRange(watch.Elapsed.TotalSeconds, 0, 20);
+        Assert.Equal(names.Count, result.Commands.Count(c => c.Error is null));
     }
 
     [Fact]

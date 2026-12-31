@@ -1,5 +1,6 @@
 using System.IO.Pipelines;
 using System.Text;
+using GitEngineSharp.References;
 
 namespace GitEngineSharp.Protocol;
 
@@ -17,8 +18,9 @@ internal sealed record PushRewrite(GitPath? Name, ObjectId? OldId, ObjectId? New
 /// <param name="Commands">The result for each reference, in the order of the request.</param>
 internal sealed record PushReport(string? UnpackError, IReadOnlyList<PushCommandReport> Commands)
 {
-    // A server can rewrite one reference into several, but not without limit.
-    private const int MaxLines = 100_000;
+    // A server can rewrite one reference into several and explain refusals, but not without limit.
+    private const long MaxLength = 16 * 1024 * 1024;
+    private const int MaxLengthPerCommand = 16 * 1024;
 
     /// <exception cref="GitInvalidDataException">The report is malformed, truncated or does not match the request.</exception>
     /// <exception cref="GitServerException">The server reported an error instead.</exception>
@@ -53,9 +55,10 @@ internal sealed record PushReport(string? UnpackError, IReadOnlyList<PushCommand
         {
             messages.Append(Encoding.UTF8.GetBytes($"\n{e.Message}\n"));
         }
-        catch (Exception e) when (e is GitInvalidDataException or IOException)
+        catch (Exception e) when (e is GitInvalidDataException or IOException or OperationCanceledException)
         {
-            // The connection ended a little early.
+            // The connection ended early, or the caller no longer waits, for example because a hook of the server is slow.
+            // Failing now would present as failed a push that the server has already applied.
         }
     }
 
@@ -67,13 +70,15 @@ internal sealed record PushReport(string? UnpackError, IReadOnlyList<PushCommand
             throw CreateInvalidException();
         }
 
-        var results = new Dictionary<GitPath, Result>();
+        var results = request.Commands.ToDictionary(c => c.Name, _ => new Result());
+        var remaining = MaxLength + ((long)MaxLengthPerCommand * request.Commands.Count);
         Result? current = null;
-        for (var count = 0; await ReadLineAsync(input, cancellationToken).ConfigureAwait(false) is { } line; count++)
+        while (await ReadLineAsync(input, cancellationToken).ConfigureAwait(false) is { } line)
         {
-            if (count == MaxLines)
+            remaining -= line.Length;
+            if (remaining < 0)
             {
-                throw CreateInvalidException();
+                throw new GitInvalidDataException("The report of the server is too long.");
             }
 
             if (line.AsSpan().StartsWith("option "u8))
@@ -82,18 +87,18 @@ internal sealed record PushReport(string? UnpackError, IReadOnlyList<PushCommand
             }
             else
             {
-                current = ReadStatus(line, request, results);
+                current = ReadStatus(line, results);
             }
         }
 
         return new PushReport(
             unpack.AsSpan(7).SequenceEqual("ok"u8) ? null : GetText(unpack.AsSpan(7)),
-            [.. request.Commands.Select(c => results.TryGetValue(c.Name, out var result)
+            [.. request.Commands.Select(c => results[c.Name] is { IsReported: true } result
                 ? new PushCommandReport(c.Name, result.Error, result.Rewrites)
                 : throw new GitInvalidDataException("The server did not report the result for every reference."))]);
     }
 
-    private static Result ReadStatus(byte[] line, PushRequest request, Dictionary<GitPath, Result> results)
+    private static Result ReadStatus(byte[] line, Dictionary<GitPath, Result> results)
     {
         var isSuccess = line.AsSpan().StartsWith("ok "u8);
         if (!isSuccess && !line.AsSpan().StartsWith("ng "u8))
@@ -104,23 +109,15 @@ internal sealed record PushReport(string? UnpackError, IReadOnlyList<PushCommand
         var rest = line.AsMemory(3);
         var separator = isSuccess ? -1 : rest.Span.IndexOf((byte)' ');
         var name = new GitPath(separator < 0 ? rest : rest[..separator]);
-        if (!request.Commands.Any(c => c.Name == name))
+        if (!results.TryGetValue(name, out var result))
         {
             throw new GitInvalidDataException("The server reported a reference that was not requested.");
         }
 
-        var error = isSuccess ? null : separator < 0 ? "no reason given" : GetText(rest.Span[(separator + 1)..]);
-        if (results.TryGetValue(name, out var result))
-        {
-            // A reference rewritten into several is reported once for each of them.
-            result.Error ??= error;
-            result.IsNewRewrite = true;
-        }
-        else
-        {
-            results.Add(name, result = new Result { Error = error });
-        }
-
+        // A reference rewritten into several is reported once for each of them: one refusal is enough to refuse it.
+        result.Error ??= isSuccess ? null : separator < 0 ? "no reason given" : GetText(rest.Span[(separator + 1)..]);
+        result.IsReported = true;
+        result.IsNewRewrite = true;
         return result;
     }
 
@@ -144,7 +141,9 @@ internal sealed record PushReport(string? UnpackError, IReadOnlyList<PushCommand
     {
         public string? Error { get; set; }
 
-        public bool IsNewRewrite { get; set; } = true;
+        public bool IsReported { get; set; }
+
+        public bool IsNewRewrite { get; set; }
 
         public List<PushRewrite> Rewrites { get; } = [];
 
@@ -161,7 +160,9 @@ internal sealed record PushReport(string? UnpackError, IReadOnlyList<PushCommand
             var value = separator < 0 ? default : option[(separator + 1)..];
             if (name.SequenceEqual("refname"u8))
             {
-                Rewrites[^1] = Rewrites[^1] with { Name = new GitPath(value.ToArray()) };
+                Rewrites[^1] = ReferenceNameRules.IsValid(value)
+                    ? Rewrites[^1] with { Name = new GitPath(value.ToArray()) }
+                    : throw new GitInvalidDataException("The server reported a reference whose name is invalid.");
             }
             else if (name.SequenceEqual("old-oid"u8))
             {
