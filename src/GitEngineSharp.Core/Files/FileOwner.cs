@@ -5,9 +5,15 @@ using System.Security.Principal;
 
 namespace GitEngineSharp.Files;
 
-/// <summary>Tells who owns a file, to detect a repository that another user has put there.</summary>
+/// <summary>
+/// Tells who owns a file, and whether it is an ordinary one, to detect what another user has put there. On Unix, .NET gives no direct
+/// access to this information, but writes it in the header of an archive.
+/// </summary>
 internal static class FileOwner
 {
+    /// <summary>The content of an ordinary file is also written in the archive.</summary>
+    private const int MaxLength = 1024 * 1024;
+
     private static readonly Lazy<int> CurrentUnixUser = new(FindCurrentUnixUser);
 
     /// <summary>Whether a file or a directory belongs to the user who runs this program. A symbolic link is not followed.</summary>
@@ -28,10 +34,22 @@ internal static class FileOwner
     }
 
     /// <summary>
-    /// Gives the number of the owner. .NET has no direct access to it, but writes it in the header of an archive.
+    /// Whether this is an ordinary file, not a pipe for instance, on which a program could wait forever. A symbolic link is not followed.
     /// </summary>
-    internal static int GetUnixOwner(string path)
+    /// <exception cref="IOException">The file is too large.</exception>
+    public static bool IsOrdinaryFile(string path) =>
+        File.Exists(path) && (OperatingSystem.IsWindows() || GetUnixEntry(path).EntryType is TarEntryType.RegularFile or TarEntryType.HardLink);
+
+    private static int GetUnixOwner(string path) => GetUnixEntry(path).Uid;
+
+    private static TarEntry GetUnixEntry(string path)
     {
+        var file = new FileInfo(path);
+        if (file.Exists && file.LinkTarget is null && file.Length > MaxLength)
+        {
+            throw new IOException($"The file '{path}' is too large.");
+        }
+
         using var archive = new MemoryStream();
         using (var writer = new TarWriter(archive, TarEntryFormat.Pax, leaveOpen: true))
         {
@@ -40,7 +58,7 @@ internal static class FileOwner
 
         archive.Position = 0;
         using var reader = new TarReader(archive);
-        return reader.GetNextEntry()?.Uid ?? throw new IOException($"The owner of '{path}' cannot be read.");
+        return reader.GetNextEntry() ?? throw new IOException($"The properties of '{path}' cannot be read.");
     }
 
     private static int FindCurrentUnixUser()

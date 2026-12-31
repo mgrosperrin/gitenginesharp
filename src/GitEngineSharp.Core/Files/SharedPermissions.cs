@@ -43,7 +43,7 @@ internal sealed class SharedPermissions
 
         if (entry.Value.Length > 0 && entry.Value.All(c => c is >= '0' and <= '7'))
         {
-            var number = entry.Value.Length > 6 ? int.MaxValue : Convert.ToInt32(entry.Value, 8);
+            var number = entry.Value.Length > 10 ? throw CreateInvalidValue() : Convert.ToInt32(entry.Value, 8);
             const int OwnerAccess = 0x180; // 0600
             return number switch
             {
@@ -52,7 +52,7 @@ internal sealed class SharedPermissions
                 2 => CreateEveryone(),
 
                 // The owner must be able to read and write.
-                _ when (number & OwnerAccess) == OwnerAccess && number <= AllAccess =>
+                _ when (number & OwnerAccess) == OwnerAccess =>
                     new SharedPermissions($"0{Convert.ToString(number & 0x1B6, 8)}", number & 0x1B6, isExact: true),
                 _ => throw CreateInvalidValue(),
             };

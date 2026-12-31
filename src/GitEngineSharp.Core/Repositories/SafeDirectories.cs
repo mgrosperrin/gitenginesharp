@@ -22,7 +22,7 @@ internal static class SafeDirectories
             return;
         }
 
-        var directory = RealPath.Resolve(location.ParentDirectory ?? location.GitDirectory);
+        var directory = location.ParentDirectory ?? location.GitDirectory;
         if (!IsAllowed(directory, configuration, home))
         {
             throw new GitException(
@@ -68,7 +68,7 @@ internal static class SafeDirectories
             return false;
         }
 
-        var allowed = Path.TrimEndingDirectorySeparator(RealPath.Resolve(path));
+        var allowed = RealPath.Resolve(path);
         return isParent
             ? directory.StartsWith(Path.EndsInDirectorySeparator(allowed) ? allowed : allowed + Path.DirectorySeparatorChar, comparison)
             : directory.Equals(allowed, comparison);

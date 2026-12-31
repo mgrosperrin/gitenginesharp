@@ -1,15 +1,18 @@
 using System.Buffers;
 using System.Text;
 using GitEngineSharp.Configuration;
+using GitEngineSharp.Files;
 
 namespace GitEngineSharp.Repositories;
 
-/// <summary>The directories of a repository on the disk.</summary>
+/// <summary>The directories of a repository on the disk, without symbolic links: they could lead to the files of another user.</summary>
 /// <param name="GitDirectory">The directory of the current worktree in the repository, such as ".git" or ".git/worktrees/name".</param>
 /// <param name="CommonDirectory">The directory of the repository, shared by all the worktrees.</param>
 /// <param name="GitFile">The ".git" file that designates the directory, or null if there is none.</param>
 /// <param name="ParentDirectory">The directory that contains ".git", or null if the repository was designated by its own directory.</param>
-internal sealed record RepositoryLocation(string GitDirectory, string CommonDirectory, string? GitFile, string? ParentDirectory)
+/// <param name="GivenGitDirectory">The first directory as it was designated, possibly with links. Only for conditions of the configuration.</param>
+internal sealed record RepositoryLocation(
+    string GitDirectory, string CommonDirectory, string? GitFile, string? ParentDirectory, string GivenGitDirectory)
 {
     private const int MaxFileLength = 1024 * 1024;
     private static readonly SearchValues<byte> HexDigits = SearchValues.Create("0123456789abcdefABCDEF"u8);
@@ -23,22 +26,23 @@ internal sealed record RepositoryLocation(string GitDirectory, string CommonDire
     /// <exception cref="GitInvalidDataException">A ".git" file is invalid, or does not lead to a repository.</exception>
     public static RepositoryLocation? Find(string path)
     {
-        var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        var gitPath = Path.Join(directory, ".git");
-        if (File.Exists(gitPath))
+        var given = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var directory = RealPath.Resolve(path);
+        var gitPath = RealPath.Resolve(".git", directory);
+        if (FileOwner.IsOrdinaryFile(gitPath))
         {
             var target = ReadGitFile(gitPath);
-            return Create(target, gitPath, directory)
+            return Create(target, gitPath, directory, target)
                 ?? throw new GitInvalidDataException($"The file '{gitPath}' leads to '{UntrustedText.Neutralize(target)}', which is not a repository.");
         }
 
-        if (Create(gitPath, null, directory) is { } location)
+        if (Create(gitPath, null, directory, Path.Join(given, ".git")) is { } location)
         {
             return location;
         }
 
         var parent = Path.GetFileName(directory) == ".git" ? Path.GetDirectoryName(directory) : null;
-        return Create(directory, null, parent);
+        return Create(directory, null, parent, given);
     }
 
     /// <summary>Finds the working tree.</summary>
@@ -52,7 +56,7 @@ internal sealed record RepositoryLocation(string GitDirectory, string CommonDire
         {
             return format.IsBare == true
                 ? throw new GitInvalidDataException("The repository has both a working tree and the setting 'core.bare'.")
-                : Path.TrimEndingDirectorySeparator(Path.GetFullPath(workTree, GitDirectory));
+                : RealPath.Resolve(workTree, GitDirectory);
         }
 
         if (format.IsBare == true)
@@ -66,11 +70,11 @@ internal sealed record RepositoryLocation(string GitDirectory, string CommonDire
         }
 
         return ReadPath(Path.Join(GitDirectory, "gitdir")) is { } gitFile
-            ? Path.GetDirectoryName(Path.GetFullPath(gitFile, GitDirectory))
+            ? Path.GetDirectoryName(RealPath.Resolve(gitFile, GitDirectory))
             : null;
     }
 
-    private static RepositoryLocation? Create(string gitDirectory, string? gitFile, string? parentDirectory)
+    private static RepositoryLocation? Create(string gitDirectory, string? gitFile, string? parentDirectory, string givenGitDirectory)
     {
         if (!IsValidHead(Path.Join(gitDirectory, "HEAD")))
         {
@@ -78,10 +82,10 @@ internal sealed record RepositoryLocation(string GitDirectory, string CommonDire
         }
 
         var common = ReadPath(Path.Join(gitDirectory, "commondir")) is { } path
-            ? Path.TrimEndingDirectorySeparator(Path.GetFullPath(path, gitDirectory))
+            ? RealPath.Resolve(path, gitDirectory)
             : gitDirectory;
         return Directory.Exists(Path.Join(common, "objects")) && Directory.Exists(Path.Join(common, "refs"))
-            ? new RepositoryLocation(gitDirectory, common, gitFile, parentDirectory)
+            ? new RepositoryLocation(gitDirectory, common, gitFile, parentDirectory, givenGitDirectory)
             : null;
     }
 
@@ -94,13 +98,14 @@ internal sealed record RepositoryLocation(string GitDirectory, string CommonDire
             throw new GitInvalidDataException($"The file '{path}' does not designate a repository.");
         }
 
-        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(text[Prefix.Length..], Path.GetDirectoryName(path)!));
+        return RealPath.Resolve(text[Prefix.Length..], Path.GetDirectoryName(path));
     }
 
     /// <summary>Reads a file that contains a path, or returns null if it does not exist.</summary>
     private static string? ReadPath(string path)
     {
-        if (ConfigurationLoader.ReadFile(path, MaxFileLength) is not { } content)
+        path = RealPath.Resolve(path);
+        if (!FileOwner.IsOrdinaryFile(path) || ConfigurationLoader.ReadFile(path, MaxFileLength) is not { } content)
         {
             return null;
         }
@@ -120,7 +125,7 @@ internal sealed record RepositoryLocation(string GitDirectory, string CommonDire
             return target.StartsWith(References, StringComparison.Ordinal);
         }
 
-        if (!File.Exists(path))
+        if (!FileOwner.IsOrdinaryFile(path))
         {
             return false;
         }

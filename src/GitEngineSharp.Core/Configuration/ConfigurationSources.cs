@@ -12,6 +12,11 @@ internal sealed record ConfigurationSources
     /// <summary>The directory of the current worktree in the repository, or null outside a repository.</summary>
     public string? GitDirectory { get; init; }
 
+    /// <summary>
+    /// The same directory as it was designated, possibly through symbolic links. Conditions can use both forms. Null if it is the same.
+    /// </summary>
+    public string? GivenGitDirectory { get; init; }
+
     /// <summary>The directory of the repository, shared by the worktrees. The same one if there is only one worktree.</summary>
     public string? CommonDirectory { get; init; }
 

@@ -277,7 +277,8 @@ internal sealed class ConfigurationLoader
         }
 
         var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return new[] { RealPath.Resolve(directory), Path.GetFullPath(directory) }
+        var given = directory == _sources.GitDirectory ? _sources.GivenGitDirectory : null;
+        return new[] { RealPath.Resolve(directory), Path.GetFullPath(given ?? directory) }
             .Select(path => WithSlashes(Path.TrimEndingDirectorySeparator(path)))
             .Any(path => path.StartsWith(prefix, comparison) && IsMatch(pattern, path[prefix.Length..], isPath: true, ignoreCase));
     }

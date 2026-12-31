@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using GitEngineSharp.Files;
 using GitEngineSharp.Repositories;
 using GitEngineSharp.Tests;
@@ -207,6 +208,9 @@ public sealed class DiskRepositoryTests : IDisposable
         Assert.Equal(_git.Path, DiskRepository.Find(path, GetEnvironment()));
         Assert.Null(DiskRepository.Find(path, GetEnvironment() with { CeilingDirectories = new HashSet<string> { Path.Join(_git.Path, "a") } }));
 
+        Assert.Null(DiskRepository.Find(path, GetEnvironment() with { CeilingDirectories = new HashSet<string> { _git.Path } }));
+        Assert.Equal(_git.Path, DiskRepository.Find(_git.Path, GetEnvironment() with { CeilingDirectories = new HashSet<string> { _git.Path } }));
+
         _git.Git("init", "-q", "--bare", "a/bare");
         var bare = Path.Join(_git.Path, "a", "bare");
         Assert.Equal(bare, DiskRepository.Find(Path.Join(bare, "objects"), GetEnvironment()));
@@ -241,6 +245,72 @@ public sealed class DiskRepositoryTests : IDisposable
 
         Assert.Equal(isAllowed, error is GitInvalidDataException);
         Assert.Equal(!isAllowed, error.Message.Contains("safe.directory", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Links_to_the_repository_of_another_user_are_followed_before_the_check()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // The user owns the links, but not the repository.
+        Directory.CreateSymbolicLink(Path.Join(_git.Root, "link"), GitDirectory);
+        var tree = Path.Join(_git.Root, "tree");
+        Directory.CreateDirectory(tree);
+        File.WriteAllText(Path.Join(tree, ".git"), "gitdir: ../link\n");
+        var linkedTree = Path.Join(_git.Root, "linked-tree");
+        Directory.CreateDirectory(linkedTree);
+        Directory.CreateSymbolicLink(Path.Join(linkedTree, ".git"), GitDirectory);
+        var environment = GetEnvironment() with { IsOwned = path => !path.StartsWith(_git.Path, StringComparison.Ordinal) };
+
+        foreach (var path in new[] { Path.Join(_git.Root, "link"), tree, linkedTree })
+        {
+            Assert.Equal(GitDirectory, Open(path).Location.GitDirectory);
+            var error = Assert.Throws<GitException>(() => DiskRepository.Open(path, new GitRepositoryOptions(), environment));
+            Assert.Contains("safe.directory", error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Parent_directory_applies_after_links_like_Git()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        _git.Git("init", "-q", "--bare", "../deep/target.git");
+        _git.Git("init", "-q", "--bare", "../tree/target.git");
+        Directory.CreateDirectory(Path.Join(_git.Root, "deep", "sub"));
+        var tree = Path.Join(_git.Root, "tree");
+        Directory.CreateSymbolicLink(Path.Join(tree, "s"), Path.Join(_git.Root, "deep", "sub"));
+        File.WriteAllText(Path.Join(tree, ".git"), "gitdir: s/../target.git\n");
+
+        var expected = Path.Join(_git.Root, "deep", "target.git");
+        Assert.Equal(expected, _git.Git("-C", tree, "rev-parse", "--absolute-git-dir"));
+        Assert.Equal(expected, Open(tree).Location.GitDirectory);
+    }
+
+    [Fact]
+    public async Task Pipe_does_not_block()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var tree = Path.Join(_git.Root, "tree");
+        Directory.CreateDirectory(tree);
+        using (var process = Process.Start("mkfifo", Path.Join(tree, ".git")))
+        {
+            await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(0, process.ExitCode);
+        }
+
+        await Task.Run(() => Assert.Throws<GitException>(() => Open(tree)), TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -315,6 +385,7 @@ public sealed class DiskRepositoryTests : IDisposable
     [InlineData("all")]
     [InlineData("0640")]
     [InlineData("0777")]
+    [InlineData("02770")]
     [InlineData("0x1")]
     [InlineData("umask")]
     [InlineData("false")]

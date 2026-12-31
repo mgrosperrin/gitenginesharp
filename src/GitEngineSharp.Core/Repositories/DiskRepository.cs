@@ -48,6 +48,7 @@ internal sealed class DiskRepository
         var configuration = new GitConfiguration(environment.Sources with
         {
             GitDirectory = location.GitDirectory,
+            GivenGitDirectory = location.GivenGitDirectory,
             CommonDirectory = location.CommonDirectory,
             WorkTree = workTree,
             GetBranch = () => getBranch?.Invoke(location),
@@ -65,10 +66,14 @@ internal sealed class DiskRepository
     public static string? Find(string path, RepositoryEnvironment environment)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        for (var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-            directory is not null;
-            directory = environment.CeilingDirectories.Contains(directory) ? null : Path.GetDirectoryName(directory))
+        for (var directory = RealPath.Resolve(path); directory is not null; directory = Path.GetDirectoryName(directory))
         {
+            // The first directory is examined in any case.
+            if (environment.CeilingDirectories.Contains(directory) && directory != RealPath.Resolve(path))
+            {
+                return null;
+            }
+
             if (RepositoryLocation.Find(directory) is not { } location)
             {
                 continue;

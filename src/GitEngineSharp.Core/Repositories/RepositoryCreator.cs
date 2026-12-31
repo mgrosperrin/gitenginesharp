@@ -204,7 +204,7 @@ internal static class RepositoryCreator
 
     private static bool HasLinks(string directory)
     {
-        var path = Path.Join(directory, "link");
+        var path = Path.Join(directory, $"link-{Guid.NewGuid():N}");
         try
         {
             File.CreateSymbolicLink(path, "testing");
