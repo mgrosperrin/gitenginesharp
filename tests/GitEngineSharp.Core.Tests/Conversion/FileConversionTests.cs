@@ -80,6 +80,12 @@ public sealed class FileConversionTests : IDisposable
         foreach (var file in files)
         {
             var content = File.ReadAllBytes(Path.Join(_git.Path, file.Name));
+            if (!OperatingSystem.IsLinux() && content.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE, 0xFF, 0xFE]))
+            {
+                // The "iconv" library of other systems also removes the second mark, which is a part of the text.
+                continue;
+            }
+
             var actual = conversions[file.Name].ToRepository(
                 content, isStored: true, () => file.Indexed < contents.Count ? contents[file.Indexed] : null, _warnings.Add);
             Assert.True(added[file.Name] == GitBlob.Create(actual).Id.ToString(), $"{file}: {Encoding.Latin1.GetString(content)}");

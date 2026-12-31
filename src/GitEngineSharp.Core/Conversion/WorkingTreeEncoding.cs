@@ -11,6 +11,7 @@ namespace GitEngineSharp.Conversion;
 /// Git uses the "iconv" library. Only the encodings for which .NET gives the same result are available. This excludes SHIFT-JIS, EUC-JP,
 /// EUC-KR, BIG5, GB2312 and GB18030, of which .NET has variants: the same file would otherwise not have the same ID as with Git.
 /// In CP932, 398 sequences of bytes are second codes of characters that have another one: .NET refuses them, and so does this class.
+/// Where the libraries of the systems differ, for instance for a second byte order mark, this class does the same as on Linux.
 /// </remarks>
 internal sealed class WorkingTreeEncoding
 {

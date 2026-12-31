@@ -95,6 +95,12 @@ public sealed class WorkingTreeEncodingTests : IDisposable
             }
             catch (GitInvalidDataException)
             {
+                if (!HasReferenceTables)
+                {
+                    // The "iconv" library of macOS accepts some invalid contents.
+                    continue;
+                }
+
                 actual = content;
             }
 
