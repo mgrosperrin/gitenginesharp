@@ -103,6 +103,50 @@ public class GitRemoteFetchTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task Old_common_tag_does_not_make_the_server_send_more(int version)
+    {
+        await using var server = await Server.StartAsync(version);
+        server.Commit("main", 60, randomLength: 10_000);
+        server.Repository.Git("tag", "old", "main~58");
+        using var clone = await server.Remote.CloneAsync(cancellationToken: Cancellation);
+
+        // The commits that are lost are more numerous than those of the first request.
+        server.Repository.Git("reset", "-q", "--hard", "main~30");
+        server.Commit("main", 1, randomLength: 10_000);
+        var before = server.SentLength;
+        var result = await server.Remote.FetchAsync(clone, cancellationToken: Cancellation);
+
+        // The commit, two directories and two files.
+        Assert.Equal(5, result.ReceivedObjectCount);
+        Assert.InRange(server.SentLength - before, 10_000, 30_000);
+    }
+
+    [Fact]
+    public async Task Failure_of_the_tags_cancels_everything()
+    {
+        await using var server = await Server.StartAsync(version: 0);
+        using var clone = await server.Remote.CloneAsync(new GitFetchOptions { Branches = ["other"], Tags = GitTagFetchMode.None }, Cancellation);
+        server.Commit("main", 1);
+        server.Repository.Git("tag", "-a", "-m", "m", "v2", "main~1");
+        var (before, main) = (clone.GetReferences().Select(r => r.ToString()), server.Resolve("main"));
+
+        // The server only fails for the second request, that of the tags.
+        server.MaxUploadCount = 1;
+        await Assert.ThrowsAsync<GitHttpException>(
+            () => server.Remote.FetchAsync(clone, new GitFetchOptions { Branches = ["main"], Depth = 2 }, Cancellation));
+
+        Assert.False(clone.IsShallow);
+        Assert.False(clone.Contains(main));
+        Assert.Equal(before, clone.GetReferences().Select(r => r.ToString()));
+        server.MaxUploadCount = int.MaxValue;
+        await server.Remote.FetchAsync(clone, cancellationToken: Cancellation);
+        Assert.False(clone.IsShallow);
+        Assert.NotNull(clone.FindReference("refs/tags/v2"));
+    }
+
+    [Theory]
     [MemberData(nameof(Servers))]
     public async Task Depth_is_respected_then_changed(int version, GitHashAlgorithm algorithm)
     {
@@ -233,6 +277,7 @@ public class GitRemoteFetchTests
             (tree, [tree, blob], "of type Tree, not Commit"),
             (blob, [blob], "of type Blob, not Commit"),
             (commit, [commit, tree, blob], null),
+            (tree, [tree], "does not designate a commit"),
         })
         {
             var pack = origin.Run(Encoding.ASCII.GetBytes(string.Join('\n', objects)), "pack-objects", "--stdout", "-q");
@@ -247,8 +292,9 @@ public class GitRemoteFetchTests
 
             var error = await Assert.ThrowsAsync<GitInvalidDataException>(() => remote.FetchAsync(repository, cancellationToken: Cancellation));
             Assert.Contains(expected, error.Message, StringComparison.Ordinal);
-            Assert.Empty(repository.GetReferences());
-            Assert.False(repository.Contains(ObjectId.Parse(tree)));
+            var isKnown = repository.Contains(ObjectId.Parse(commit));
+            Assert.Equal(isKnown ? [commit] : [], repository.GetReferences().Select(r => r.TargetId.ToString()));
+            Assert.Equal(isKnown, repository.Contains(ObjectId.Parse(tree)));
         }
     }
 
@@ -322,6 +368,20 @@ public class GitRemoteFetchTests
         private TestServer _server = null!;
         private HttpClient _client = null!;
         private int _count;
+        private int _uploadCount;
+
+        /// <summary>The size of all the answers.</summary>
+        public long SentLength { get; private set; }
+
+        /// <summary>How many packs or negotiations are accepted before the server fails.</summary>
+        public int MaxUploadCount
+        {
+            get;
+            set
+            {
+                (field, _uploadCount) = (value, 0);
+            }
+        } = int.MaxValue;
 
         public required TestRepository Repository { get; init; }
 
@@ -331,14 +391,26 @@ public class GitRemoteFetchTests
         {
             var result = new Server { Repository = new TestRepository(algorithm) };
             var serve = GitHttpBackend.Serve(result.Repository);
-            result._server = await TestServer.StartAsync(context =>
+            result._server = await TestServer.StartAsync(async context =>
             {
+                if (context.Request.Method == "POST" && ++result._uploadCount > result.MaxUploadCount)
+                {
+                    context.Response.StatusCode = 500;
+                    return;
+                }
+
                 if (version < 2)
                 {
                     context.Request.Headers.Remove("Git-Protocol");
                 }
 
-                return serve(context);
+                var output = context.Response.Body;
+                using var response = new MemoryStream();
+                context.Response.Body = response;
+                await serve(context);
+                context.Response.Body = output;
+                result.SentLength += response.Length;
+                await output.WriteAsync(response.ToArray());
             });
             result._client = TestServer.CreateClient();
             result.Remote = new GitRemote(
@@ -354,7 +426,7 @@ public class GitRemoteFetchTests
         }
 
         /// <summary>Adds commits to the current branch. Each one changes two of the four objects under the root.</summary>
-        public void Commit(string branch, int count)
+        public void Commit(string branch, int count, int randomLength = 0)
         {
             Assert.Equal(branch, _count == 0 ? "main" : Repository.Git("rev-parse", "--abbrev-ref", "HEAD"));
             for (var i = 0; i < count; i++)
@@ -362,7 +434,9 @@ public class GitRemoteFetchTests
                 _count++;
                 Directory.CreateDirectory(Path.Combine(Repository.Path, "directory"));
                 File.AppendAllText(Path.Combine(Repository.Path, "file"), string.Concat(Enumerable.Range(0, 50).Select(l => $"line {_count} {l}\n")));
-                File.WriteAllText(Path.Combine(Repository.Path, "directory", $"{_count % 3}"), $"{_count}");
+                var random = new byte[randomLength];
+                new Random(_count).NextBytes(random);
+                File.WriteAllText(Path.Combine(Repository.Path, "directory", $"{_count % 3}"), $"{_count}{Convert.ToBase64String(random)}");
                 Repository.Environment["GIT_COMMITTER_DATE"] = $"{1700000000 + (_count * 100)} +0000";
                 Repository.Git("add", ".");
                 Repository.Git("commit", "-q", "-m", $"commit {_count}");

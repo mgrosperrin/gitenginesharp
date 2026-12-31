@@ -55,5 +55,25 @@ internal sealed class PackCache(long capacity)
         }
     }
 
+    /// <summary>Forgets a pack.</summary>
+    public void Remove(IPackStorage storage)
+    {
+        lock (_lock)
+        {
+            for (var node = _order.First; node is not null;)
+            {
+                var next = node.Next;
+                if (node.Value.Storage == storage)
+                {
+                    _order.Remove(node);
+                    _items.Remove((storage, node.Value.Offset));
+                    _length -= node.Value.Content.Content.Length;
+                }
+
+                node = next;
+            }
+        }
+    }
+
     private sealed record Item(IPackStorage Storage, long Offset, PackObject Content);
 }

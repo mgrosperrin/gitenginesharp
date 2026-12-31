@@ -15,7 +15,7 @@ internal sealed class MemoryObjectStore(GitHashAlgorithm algorithm) : IDisposabl
 
     private readonly PackCache _cache = new(CacheLength);
     private readonly ConcurrentDictionary<ObjectId, Location> _locations = [];
-    private readonly ConcurrentBag<PackReader> _readers = [];
+    private readonly ConcurrentBag<MemoryPack> _packs = [];
     private volatile IReadOnlySet<ObjectId> _shallow = new HashSet<ObjectId>();
 
     public GitHashAlgorithm Algorithm { get; } = algorithm;
@@ -47,7 +47,7 @@ internal sealed class MemoryObjectStore(GitHashAlgorithm algorithm) : IDisposabl
     {
         if (pack is not null)
         {
-            _readers.Add(pack.Reader);
+            _packs.Add(pack);
             foreach (var id in ids)
             {
                 var entry = pack.Entries[id];
@@ -58,11 +58,22 @@ internal sealed class MemoryObjectStore(GitHashAlgorithm algorithm) : IDisposabl
         _shallow = shallow;
     }
 
+    /// <summary>Cancels an addition, when the rest of the operation fails.</summary>
+    public void Remove(IEnumerable<ObjectId> ids, IReadOnlySet<ObjectId> shallow)
+    {
+        foreach (var id in ids)
+        {
+            _locations.TryRemove(id, out _);
+        }
+
+        _shallow = shallow;
+    }
+
     public void Dispose()
     {
-        while (_readers.TryTake(out var reader))
+        while (_packs.TryTake(out var pack))
         {
-            reader.Dispose();
+            pack.Dispose();
         }
     }
 

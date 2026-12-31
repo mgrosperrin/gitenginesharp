@@ -4,7 +4,7 @@ namespace GitEngineSharp;
 
 /// <summary>
 /// The objects and the references of a repository. For now, a repository only exists in memory: it comes from a server.
-/// Several threads can read it, even during a fetch.
+/// Several threads can read it, even during a fetch: references only change at the end, when all that they need is there.
 /// </summary>
 /// <remarks>
 /// Reading is synchronous, since everything is local. The content of an object is always checked against its ID: when it is received,

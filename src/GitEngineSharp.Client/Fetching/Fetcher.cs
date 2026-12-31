@@ -69,12 +69,21 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
         }
 
         var known = server.Values.Where(r => r.Id is { } id && repository.Contains(id)).Select(r => r.Id!.Value).ToHashSet();
-        await ReceiveAsync(tips, known, options.Depth, tags, cancellationToken).ConfigureAwait(false);
+        var shallow = _objects.Shallow;
+        var received = await ReceiveAsync(tips, known, options.Depth, tags, cancellationToken).ConfigureAwait(false);
         if (!takesAllTags)
         {
             // A server can also send the tags of the commits by itself. The others are requested.
             tags.RemoveAll(t => repository.References.Values.ContainsKey(t.Name) || !repository.Contains(t.PeeledId ?? t.Id!.Value));
-            await ReceiveAsync(tags, known, depth: null, [], cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await ReceiveAsync(tags, known, depth: null, [], cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                _objects.Remove(received, shallow);
+                throw;
+            }
         }
 
         var updates = UpdateReferences(branches, tags, server, head);
@@ -114,18 +123,24 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
     /// <param name="depth">The depth of the history, or null to keep the current limits.</param>
     /// <param name="tags">Tags that are welcome if the server sends them by itself.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
-    private async ValueTask ReceiveAsync(
+    /// <returns>The objects that were added.</returns>
+    private async ValueTask<IReadOnlySet<ObjectId>> ReceiveAsync(
         IReadOnlyCollection<RemoteReference> tips,
         IReadOnlySet<ObjectId> known,
         int? depth,
         List<RemoteReference> tags,
         CancellationToken cancellationToken)
     {
+        if (tips.Any(t => IsBranch(t) && _objects.FindType(t.Id!.Value) is not (null or GitObjectType.Commit)))
+        {
+            throw new GitInvalidDataException("A branch of the server does not designate a commit.");
+        }
+
         // With a depth, even what is already there can need more history.
         var wants = tips.Select(t => t.Id!.Value).Where(id => depth is not null || !repository.Contains(id)).ToHashSet();
         if (wants.Count == 0)
         {
-            return;
+            return new HashSet<ObjectId>();
         }
 
         var response = await NegotiateAsync(
@@ -135,16 +150,16 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
         var pack = await _objects.ReceiveAsync(response.Pack!, _limits, cancellationToken).ConfigureAwait(false);
         try
         {
-            Accept(tips, tags, response, pack, acceptsLimits: isClone || depth is not null, cancellationToken);
+            return Accept(tips, tags, response, pack, acceptsLimits: isClone || depth is not null, cancellationToken);
         }
         catch
         {
-            pack.Reader.Dispose();
+            pack.Dispose();
             throw;
         }
     }
 
-    private void Accept(
+    private IReadOnlySet<ObjectId> Accept(
         IReadOnlyCollection<RemoteReference> tips,
         List<RemoteReference> tags,
         FetchResponse response,
@@ -170,7 +185,7 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
         var checker = new ConnectivityChecker(_objects, pack, shallow);
         foreach (var tip in tips)
         {
-            checker.Add(tip.Id!.Value, tip.Name.Bytes.StartsWith("refs/tags/"u8) ? GitObjectType.None : GitObjectType.Commit);
+            checker.Add(tip.Id!.Value, IsBranch(tip) ? GitObjectType.Commit : GitObjectType.None);
         }
 
         foreach (var tag in tags.Where(t => pack.Entries.ContainsKey(t.Id!.Value)))
@@ -186,6 +201,7 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
         checker.Check(cancellationToken);
         _objects.Add(pack, checker.Found, shallow);
         _receivedCount += checker.Found.Count;
+        return checker.Found;
     }
 
     /// <summary>Finds out what is common with the server, so that it sends nothing else than what is missing.</summary>
@@ -199,21 +215,16 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
         }
 
         var selector = new HaveSelector(_objects);
-        foreach (var id in known)
-        {
-            selector.MarkCommon(id, cancellationToken);
-        }
 
-        foreach (var reference in repository.GetReferences())
+        // What is known to be common has no privilege: announced first, an old tag would be enough for the server to stop looking for
+        // more recent commits, and it would send all that comes after this tag.
+        foreach (var id in repository.GetReferences().Select(r => r.TargetId).OfType<ObjectId>().Concat(known))
         {
-            if (reference.TargetId is { } id)
-            {
-                selector.AddTip(id, cancellationToken);
-            }
+            selector.AddTip(id, cancellationToken);
         }
 
         // Servers keep nothing between two requests: what is common is repeated.
-        var common = known.Where(id => _objects.FindType(id) == GitObjectType.Commit).ToHashSet();
+        var common = new HashSet<ObjectId>();
         var useless = 0;
         var isReady = false;
         for (var count = FirstHaveCount; ; count = Math.Min(2 * count, MaxHaveCount))
@@ -341,6 +352,9 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
             values[target.Value] = ReferenceValue.To(tip.Id!.Value);
         }
     }
+
+    /// <summary>Whether the reference must designate a commit. "HEAD" must too.</summary>
+    private static bool IsBranch(RemoteReference reference) => !reference.Name.Bytes.StartsWith("refs/tags/"u8);
 
     private static GitPath Join(ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> name) => new((byte[])[.. prefix, .. name]);
 

@@ -6,7 +6,10 @@ public sealed class GitFetchOptions
     /// <summary>A <see cref="Depth"/> that retrieves all the history, even if it was truncated before.</summary>
     public const int UnlimitedDepth = int.MaxValue;
 
-    /// <summary>The short names of the branches, such as "main", or null for all of them.</summary>
+    /// <summary>
+    /// The short names of the branches, such as "main", or null for all of them. Unlike Git, the choice made for a clone is not
+    /// remembered: it must be given again to each fetch.
+    /// </summary>
     public IReadOnlyCollection<string>? Branches { get; init; }
 
     /// <summary>

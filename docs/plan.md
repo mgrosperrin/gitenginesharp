@@ -191,7 +191,7 @@ The [README](../README.md#what-works-today) shows it in full.
 
 - `GitRemote.CloneAsync` returns a `GitRepository` in memory, with the same references as `git clone`. `FetchAsync` updates one.
 - Reading an object is synchronous: the data are local. Only operations that use the network are asynchronous.
-- As in Git, references change only once it is certain that nothing is missing. Objects that nothing needs are not kept.
+- As in Git, references change only once it is certain that nothing is missing. Objects that nothing needs stay unknown to the repository.
 - A repository does not become truncated without a request: if the history of the server is itself truncated, the fetch fails unless a depth is given.
 - A tag that exists with another value is reported as rejected, not replaced.
 

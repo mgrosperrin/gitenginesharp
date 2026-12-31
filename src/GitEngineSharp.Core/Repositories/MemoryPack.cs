@@ -4,13 +4,16 @@ using GitEngineSharp.Packs;
 namespace GitEngineSharp.Repositories;
 
 /// <summary>A pack that was received in memory.</summary>
-internal sealed class MemoryPack
+internal sealed class MemoryPack : IDisposable
 {
+    private readonly MemoryPackStorage _storage;
+    private readonly PackCache _cache;
     private readonly Dictionary<ObjectId, PackEntry> _entries;
 
     public MemoryPack(
         MemoryPackStorage storage, GitHashAlgorithm algorithm, IReadOnlyList<PackEntry> entries, PackLimits limits, PackCache cache)
     {
+        (_storage, _cache) = (storage, cache);
         _entries = new Dictionary<ObjectId, PackEntry>(entries.Count);
         foreach (var entry in entries)
         {
@@ -25,4 +28,11 @@ internal sealed class MemoryPack
     public IReadOnlyDictionary<ObjectId, PackEntry> Entries => _entries;
 
     public PackReader Reader { get; }
+
+    /// <summary>Forgets everything about the pack, including in the cache, which would keep it in memory.</summary>
+    public void Dispose()
+    {
+        Reader.Dispose();
+        _cache.Remove(_storage);
+    }
 }
