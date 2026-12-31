@@ -12,6 +12,9 @@ internal sealed record RepositoryEnvironment
     /// <summary>Whether the current user owns a file or directory.</summary>
     public required Func<string, bool> IsOwned { get; init; }
 
+    /// <summary>Gives an environment variable, or null if it is not set. Only for the identity of the user.</summary>
+    public required Func<string, string?> GetVariable { get; init; }
+
     /// <summary>The directories in which, and above which, no repository is searched, unless the search starts there.</summary>
     public IReadOnlySet<string> CeilingDirectories { get; init; } = new HashSet<string>();
 
@@ -32,6 +35,7 @@ internal sealed record RepositoryEnvironment
         {
             Sources = ConfigurationSources.FromEnvironment(getVariable),
             IsOwned = path => FileOwner.IsCurrentUser(path, sudoUser),
+            GetVariable = getVariable,
             CeilingDirectories = (getVariable("GIT_CEILING_DIRECTORIES") ?? "").Split(Path.PathSeparator)
                 .Where(Path.IsPathFullyQualified)
                 .Select(path => RealPath.Resolve(path))
