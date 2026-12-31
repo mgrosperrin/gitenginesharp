@@ -12,7 +12,8 @@ internal sealed class TestRepository : IDisposable
 
     public TestRepository(GitHashAlgorithm algorithm = GitHashAlgorithm.Sha1)
     {
-        Root = Directory.CreateTempSubdirectory("gitenginesharp-").FullName;
+        // On macOS, the temporary directory is reached through a link.
+        Root = GitEngineSharp.Files.RealPath.Resolve(Directory.CreateTempSubdirectory("gitenginesharp-").FullName);
         Path = System.IO.Path.Combine(Root, "repo");
         _emptyConfig = System.IO.Path.Combine(Root, "empty.config");
         Directory.CreateDirectory(Path);
