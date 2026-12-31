@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using GitEngineSharp.Files;
 using GitEngineSharp.Packs;
 
 namespace GitEngineSharp.Repositories;
@@ -70,7 +71,7 @@ internal sealed class DiskPack(string path, GitHashAlgorithm algorithm, PackLimi
             {
                 try
                 {
-                    _content = new Content(path, algorithm, limits, cache);
+                    _content = FileRetry.Run(() => new Content(path, algorithm, limits, cache));
                 }
                 catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
                 {
@@ -79,6 +80,11 @@ internal sealed class DiskPack(string path, GitHashAlgorithm algorithm, PackLimi
                 catch (GitInvalidDataException e)
                 {
                     Error = e;
+                }
+                catch (UnauthorizedAccessException e) when (OperatingSystem.IsWindows())
+                {
+                    // Windows also says so for a file that was deleted but that another program still uses: the object can be elsewhere.
+                    Error = new GitInvalidDataException($"The pack '{path}' cannot be read: {e.Message}", e);
                 }
             }
 

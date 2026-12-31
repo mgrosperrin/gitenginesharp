@@ -1,4 +1,5 @@
 using GitEngineSharp.History;
+using GitEngineSharp.References;
 using GitEngineSharp.Repositories;
 
 namespace GitEngineSharp;
@@ -37,7 +38,7 @@ public sealed class GitRepository : IDisposable
 
     internal IObjectStore Objects { get; }
 
-    internal MemoryReferenceStore References { get; } = new();
+    internal IReferenceStore References { get; } = new MemoryReferenceStore();
 
     /// <summary>Allows one change at a time.</summary>
     internal SemaphoreSlim ChangeLock { get; } = new(1);

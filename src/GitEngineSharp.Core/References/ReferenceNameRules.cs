@@ -6,6 +6,7 @@ namespace GitEngineSharp.References;
 internal static class ReferenceNameRules
 {
     private static readonly SearchValues<byte> Forbidden = SearchValues.Create("~^:?*[\\\x7F"u8);
+    private static readonly SearchValues<byte> RootNameCharacters = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZ_-"u8);
 
     /// <summary>The full name of a branch from its short name.</summary>
     /// <exception cref="ArgumentException">The name is not valid for a branch.</exception>
@@ -53,6 +54,18 @@ internal static class ReferenceNameRules
 
         return true;
     }
+
+    /// <summary>
+    /// Whether this is the name of a reference outside "refs/", such as "HEAD" or "ORIG_HEAD". Like the most recent versions of Git, only
+    /// accepts some names: "CONFIG" could designate the file "config" of the repository.
+    /// </summary>
+    public static bool IsRootName(ReadOnlySpan<byte> name) =>
+        (name.EndsWith("HEAD"u8) && name.IndexOfAnyExcept(RootNameCharacters) < 0)
+        || name.SequenceEqual("AUTO_MERGE"u8)
+        || name.SequenceEqual("BISECT_EXPECTED_REV"u8)
+        || name.SequenceEqual("NOTES_MERGE_PARTIAL"u8)
+        || name.SequenceEqual("NOTES_MERGE_REF"u8)
+        || name.SequenceEqual("MERGE_AUTOSTASH"u8);
 
     private static GitPath GetFullName(string name, string prefix, string kind)
     {

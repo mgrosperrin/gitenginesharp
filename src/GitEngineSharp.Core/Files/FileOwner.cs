@@ -40,6 +40,25 @@ internal static class FileOwner
     public static bool IsOrdinaryFile(string path) =>
         File.Exists(path) && (OperatingSystem.IsWindows() || GetUnixEntry(path).EntryType is TarEntryType.RegularFile or TarEntryType.HardLink);
 
+    /// <summary>Checks that opening a file cannot block forever. Unlike <see cref="IsOrdinaryFile"/>, accepts any size and a link.</summary>
+    /// <exception cref="FileNotFoundException">The file does not exist, or is a directory.</exception>
+    /// <exception cref="GitInvalidDataException">This is not an ordinary file.</exception>
+    public static void ThrowIfNotOrdinaryFile(string path)
+    {
+        // Only pipes and devices have no length, besides empty files. Most of the time, this avoids a slower check.
+        var file = new FileInfo(path);
+        if (file.LinkTarget is not null)
+        {
+            path = RealPath.Resolve(path);
+            file = new FileInfo(path);
+        }
+
+        if (file.Length == 0 && !IsOrdinaryFile(path) && File.Exists(path))
+        {
+            throw new GitInvalidDataException($"'{UntrustedText.Neutralize(path)}' is not an ordinary file.");
+        }
+    }
+
     private static int GetUnixOwner(string path) => GetUnixEntry(path).Uid;
 
     private static TarEntry GetUnixEntry(string path)

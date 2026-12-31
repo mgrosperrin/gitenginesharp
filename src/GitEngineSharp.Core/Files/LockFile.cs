@@ -6,7 +6,7 @@ namespace GitEngineSharp.Files;
 /// </summary>
 internal sealed class LockFile : IDisposable
 {
-    private const int MaxAttempts = 10;
+    private const int MaxDelay = 50;
 
     private readonly string _path;
     private readonly string _lockPath;
@@ -28,43 +28,62 @@ internal sealed class LockFile : IDisposable
             options.UnixCreateMode = mode.Value & (UnixFileMode)0x1FF;
         }
 
-        try
-        {
-            Content = new FileStream(_lockPath, options);
-        }
-        catch (IOException e) when (IsAlreadyThere(e))
-        {
-            throw new GitLockedException(
-                $"'{_path}' is locked: '{_lockPath}' already exists. If no program is using the repository, delete this file.", e);
-        }
-
+        Content = Create(_lockPath, options) ?? throw CreateLockedException(_path);
         if (!OperatingSystem.IsWindows() && mode is { } original)
         {
             File.SetUnixFileMode(_lockPath, original);
         }
     }
 
+    private LockFile(string path, FileStream content)
+    {
+        _path = path;
+        _lockPath = path + ".lock";
+        Content = content;
+    }
+
     /// <summary>The new content of the file.</summary>
     public FileStream Content { get; }
+
+    /// <summary>
+    /// Locks a file, waiting for other programs if needed. Unlike the constructor, replaces a symbolic link itself and ignores the
+    /// permissions of the previous file.
+    /// </summary>
+    /// <param name="path">The file to lock, which may not exist.</param>
+    /// <param name="timeout">How long to wait, in milliseconds, or a negative number to wait without limit.</param>
+    /// <param name="cancellationToken">Stops waiting.</param>
+    /// <exception cref="GitLockedException">The file is still locked after this time.</exception>
+    /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
+    /// <exception cref="FileNotFoundException">The directory has just been removed.</exception>
+    public static LockFile Wait(string path, long timeout, CancellationToken cancellationToken)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.Read | FileShare.Delete };
+        var start = Environment.TickCount64;
+        for (var maxDelay = 2; ; maxDelay = Math.Min(2 * maxDelay, MaxDelay))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Create(path + ".lock", options) is { } content)
+            {
+                return new LockFile(path, content);
+            }
+
+            var elapsed = Environment.TickCount64 - start;
+            if (timeout >= 0 && elapsed >= timeout)
+            {
+                throw CreateLockedException(path);
+            }
+
+            // Different delays prevent several programs from always trying at the same time.
+            var delay = Random.Shared.Next(1, maxDelay + 1);
+            cancellationToken.WaitHandle.WaitOne(timeout < 0 ? delay : (int)Math.Min(delay, timeout - elapsed));
+        }
+    }
 
     /// <summary>Puts the new content in place, and unlocks the file.</summary>
     public void Commit()
     {
         Content.Dispose();
-        for (var i = 1; ; i++)
-        {
-            try
-            {
-                File.Move(_lockPath, _path, overwrite: true);
-                break;
-            }
-            catch (Exception e) when (OperatingSystem.IsWindows() && i < MaxAttempts && e is IOException or UnauthorizedAccessException)
-            {
-                // Windows refuses to replace a file while another program reads it, which does not last.
-                Thread.Sleep(i * 10);
-            }
-        }
-
+        FileRetry.Run(() => File.Move(_lockPath, _path, overwrite: true));
         _isOpen = false;
     }
 
@@ -74,7 +93,28 @@ internal sealed class LockFile : IDisposable
         {
             _isOpen = false;
             Content.Dispose();
-            File.Delete(_lockPath);
+            FileRetry.Run(() => File.Delete(_lockPath));
+        }
+    }
+
+    private static GitLockedException CreateLockedException(string path) =>
+        new($"'{path}' is locked: '{path}.lock' already exists. If no program is using the repository, delete this file.");
+
+    /// <summary>Creates the lock, or returns null if it already exists.</summary>
+    private static FileStream? Create(string lockPath, FileStreamOptions options)
+    {
+        try
+        {
+            return new FileStream(lockPath, options);
+        }
+        catch (IOException e) when (IsAlreadyThere(e))
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows() && File.Exists(lockPath))
+        {
+            // Another program is deleting it.
+            return null;
         }
     }
 

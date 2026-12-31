@@ -1,5 +1,6 @@
 using GitEngineSharp.Configuration;
 using GitEngineSharp.Files;
+using GitEngineSharp.References;
 
 namespace GitEngineSharp.Repositories;
 
@@ -7,13 +8,19 @@ namespace GitEngineSharp.Repositories;
 internal sealed class DiskRepository
 {
     private DiskRepository(
-        RepositoryLocation location, RepositoryFormat format, string? workTree, GitConfiguration configuration, GitRepositoryOptions options)
+        RepositoryLocation location,
+        RepositoryFormat format,
+        string? workTree,
+        GitConfiguration configuration,
+        GitRepositoryOptions options,
+        IdentityResolver identities)
     {
         Location = location;
         Format = format;
         WorkTree = workTree;
         Configuration = configuration;
         Options = options;
+        Identities = identities;
         SharedPermissions = SharedPermissions.Read(configuration);
     }
 
@@ -28,6 +35,9 @@ internal sealed class DiskRepository
 
     public GitRepositoryOptions Options { get; }
 
+    /// <summary>Tells who is changing the repository.</summary>
+    public IdentityResolver Identities { get; }
+
     /// <summary>The permissions to apply to new files, or null for the default ones.</summary>
     public SharedPermissions? SharedPermissions { get; }
 
@@ -35,10 +45,8 @@ internal sealed class DiskRepository
     /// <param name="path">The working tree, or the directory of the repository. The parent directories are not searched.</param>
     /// <param name="options">What to do with features that are not supported.</param>
     /// <param name="environment">What the environment variables say.</param>
-    /// <param name="getBranch">Gives the short name of the current branch, for the conditions of the configuration.</param>
     /// <exception cref="GitException">There is no repository, or it belongs to another user, is invalid or has an unsupported format.</exception>
-    public static DiskRepository Open(
-        string path, GitRepositoryOptions options, RepositoryEnvironment environment, Func<RepositoryLocation, string?>? getBranch = null)
+    public static DiskRepository Open(string path, GitRepositoryOptions options, RepositoryEnvironment environment)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         var location = RepositoryLocation.Find(path) ?? throw new GitException($"There is no Git repository in '{path}'.");
@@ -51,9 +59,9 @@ internal sealed class DiskRepository
             GivenGitDirectory = location.GivenGitDirectory,
             CommonDirectory = location.CommonDirectory,
             WorkTree = workTree,
-            GetBranch = () => getBranch?.Invoke(location),
+            GetBranch = () => FindBranch(location, format),
         });
-        return new DiskRepository(location, format, workTree, configuration, options);
+        return new DiskRepository(location, format, workTree, configuration, options, new IdentityResolver(configuration, environment.GetVariable));
     }
 
     /// <summary>Finds the repository that contains a directory, searching its parents, like Git.</summary>
@@ -92,5 +100,12 @@ internal sealed class DiskRepository
         }
 
         return null;
+    }
+
+    /// <summary>Gives the current branch, on which some parts of the configuration can depend.</summary>
+    private static string? FindBranch(RepositoryLocation location, RepositoryFormat format)
+    {
+        RepositoryFormat.ThrowIfReftable(location, format);
+        return new LooseReferences(location, format.HashAlgorithm).FindBranch();
     }
 }

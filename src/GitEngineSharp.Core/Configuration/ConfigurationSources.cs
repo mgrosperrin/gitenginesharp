@@ -62,7 +62,7 @@ internal sealed record ConfigurationSources
     /// Gives the name of the computer. Git uses the whole name that the system gives. .NET gives it only through its network library, that
     /// this package must not use: except on Linux, what follows the first dot is missing, and the case can differ on Windows.
     /// </summary>
-    private static string ReadHostName()
+    public static string ReadHostName()
     {
         const string LinuxFile = "/proc/sys/kernel/hostname";
         return OperatingSystem.IsLinux() && File.Exists(LinuxFile) ? File.ReadAllText(LinuxFile).TrimEnd('\n') : Environment.MachineName;

@@ -20,6 +20,7 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
     private const int MaxUselessHaveCount = 256;
 
     private readonly MemoryObjectStore _objects = (MemoryObjectStore)repository.Objects;
+    private readonly MemoryReferenceStore _references = (MemoryReferenceStore)repository.References;
     private readonly GitPath _remotePrefix = $"refs/remotes/{options.RemoteName}/";
     private readonly PackLimits _limits = PackLimits.Default with { MaxPackLength = options.MaxPackLength };
     private int _receivedCount;
@@ -74,7 +75,7 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
         if (!takesAllTags)
         {
             // A server can also send the tags of the commits by itself. The others are requested.
-            tags.RemoveAll(t => repository.References.Values.ContainsKey(t.Name) || !repository.Contains(t.PeeledId ?? t.Id!.Value));
+            tags.RemoveAll(t => _references.Values.ContainsKey(t.Name) || !repository.Contains(t.PeeledId ?? t.Id!.Value));
             try
             {
                 await ReceiveAsync(tags, known, depth: null, [], cancellationToken).ConfigureAwait(false);
@@ -251,7 +252,7 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
     private List<GitReferenceUpdate> UpdateReferences(
         List<RemoteReference> branches, List<RemoteReference> tags, Dictionary<GitPath, RemoteReference> server, RemoteReference? head)
     {
-        var values = new Dictionary<GitPath, ReferenceValue>(repository.References.Values);
+        var values = new Dictionary<GitPath, ReferenceValue>(_references.Values);
         var updates = new List<GitReferenceUpdate>();
         GitPath remoteHead = $"{_remotePrefix}HEAD";
         if (options is { Prune: true, Branches: null })
@@ -283,7 +284,7 @@ internal sealed class Fetcher(FetchSession session, GitRepository repository, Gi
         }
 
         SetHeads(values, server, head, remoteHead);
-        repository.References.Values = values;
+        _references.Values = values;
         updates.Sort((x, y) => x.Name.CompareTo(y.Name));
         return updates;
 

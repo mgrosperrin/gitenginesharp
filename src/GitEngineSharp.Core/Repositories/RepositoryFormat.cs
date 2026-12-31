@@ -22,6 +22,16 @@ internal sealed record RepositoryFormat
     /// <summary>"core.worktree", or null if it is not set.</summary>
     public string? WorkTree { get; private init; }
 
+    /// <exception cref="GitFeatureNotSupportedException">The references are stored in the "reftable" format.</exception>
+    public static void ThrowIfReftable(RepositoryLocation location, RepositoryFormat format)
+    {
+        if (format.HasReftable)
+        {
+            throw new GitFeatureNotSupportedException(
+                GitFeature.RepositoryFormat, $"the extension 'refstorage' in '{Path.Join(location.CommonDirectory, "config")}'", UpgradeAdvice);
+        }
+    }
+
     /// <summary>Reads the format. Like Git, only uses the files of the repository, without what they include.</summary>
     /// <exception cref="GitInvalidDataException">The configuration is invalid.</exception>
     /// <exception cref="GitFeatureNotSupportedException">The format or an extension is not supported.</exception>

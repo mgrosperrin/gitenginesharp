@@ -3,6 +3,7 @@ using System.IO.Pipelines;
 using System.Text;
 using GitEngineSharp.Objects;
 using GitEngineSharp.Packs;
+using GitEngineSharp.References;
 using GitEngineSharp.Repositories;
 using GitEngineSharp.Tests;
 
@@ -155,7 +156,7 @@ internal sealed class HistorySample : IDisposable
         var repository = await ReadPackAsync(bytes, _ids[0].Algorithm, shallow);
         var tags = Git.Git("for-each-ref", "--format=%(objectname) %(refname)", "refs/tags/")
             .Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ')).Where(l => repository.Contains(ObjectId.Parse(l[0])));
-        repository.References.Values = tags.ToDictionary(t => new GitPath(t[1]), t => ReferenceValue.To(ObjectId.Parse(t[0])));
+        ((MemoryReferenceStore)repository.References).Values = tags.ToDictionary(t => new GitPath(t[1]), t => ReferenceValue.To(ObjectId.Parse(t[0])));
         return repository;
     }
 
