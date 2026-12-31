@@ -1,3 +1,4 @@
+using GitEngineSharp.History;
 using GitEngineSharp.Repositories;
 
 namespace GitEngineSharp;
@@ -102,6 +103,48 @@ public sealed class GitRepository : IDisposable
             GitObjectType.Commit => ReadCommit(target, cancellationToken),
             _ => null,
         };
+    }
+
+    /// <summary>Lists a commit and its ancestors, like "git log".</summary>
+    /// <param name="tipId">Where to start: a commit or an annotated tag.</param>
+    /// <param name="options">Which commits to list, or null for all of them, the most recent first.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The commits. They are read during the enumeration, which can be stopped at any time.</returns>
+    /// <exception cref="ArgumentException">A path is invalid.</exception>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitTruncatedHistoryException">During the enumeration: the history is truncated, and more of it is needed.</exception>
+    /// <exception cref="GitException">An ID does not designate a commit, or a commit is corrupted.</exception>
+    public IEnumerable<GitCommit> GetHistory(ObjectId tipId, GitHistoryOptions? options = null, CancellationToken cancellationToken = default) =>
+        GetHistory([tipId], options, cancellationToken);
+
+    /// <summary>Lists several commits and their ancestors, each of them once, like "git log".</summary>
+    /// <param name="tipIds">Where to start: commits or annotated tags.</param>
+    /// <param name="options">Which commits to list, or null for all of them, the most recent first.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The commits. They are read during the enumeration, which can be stopped at any time.</returns>
+    /// <exception cref="ArgumentException">A path is invalid.</exception>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitTruncatedHistoryException">During the enumeration: the history is truncated, and more of it is needed.</exception>
+    /// <exception cref="GitException">An ID does not designate a commit, or a commit is corrupted.</exception>
+    public IEnumerable<GitCommit> GetHistory(
+        IEnumerable<ObjectId> tipIds, GitHistoryOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(tipIds);
+        options ??= new GitHistoryOptions();
+        var tips = tipIds.ToList();
+        CreateWalker();
+        return Enumerate();
+
+        // Each enumeration needs its own walk. The first one, unused, checks the arguments now.
+        HistoryWalker CreateWalker() => new(new CommitGraph(Objects), tips, options, cancellationToken);
+
+        IEnumerable<GitCommit> Enumerate()
+        {
+            foreach (var id in CreateWalker().Walk(cancellationToken))
+            {
+                yield return ReadCommit(id, cancellationToken);
+            }
+        }
     }
 
     /// <summary>Releases the memory. The repository must no longer be used.</summary>

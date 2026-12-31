@@ -32,17 +32,27 @@ internal static class CommitFormat
         return writer.WrittenSpan.ToArray();
     }
 
+    /// <summary>Reads only what links a commit to others, without decoding its texts.</summary>
+    public static (ObjectId TreeId, ObjectId[] ParentIds, long Date) ReadLinks(ReadOnlySpan<byte> content, GitHashAlgorithm algorithm)
+    {
+        var (headers, _) = HeaderFormat.Split(content);
+        var (tree, parents) = ReadLinks(ref headers, algorithm);
+        while (!headers.IsEmpty)
+        {
+            var (name, value) = HeaderFormat.ReadHeader(ref headers);
+            if (name.SequenceEqual("committer"u8))
+            {
+                return (tree, parents, IdentityFormat.Read(value, null).UnixTimeSeconds);
+            }
+        }
+
+        return (tree, parents, 0);
+    }
+
     public static CommitFields Read(ReadOnlySpan<byte> content, GitHashAlgorithm algorithm)
     {
         var (headers, message) = HeaderFormat.Split(content);
-        var tree = HeaderFormat.ReadId(ref headers, "tree "u8, algorithm)
-            ?? throw new GitInvalidDataException("The commit has no valid tree.");
-        var parents = new List<ObjectId>();
-        while (headers.StartsWith("parent "u8))
-        {
-            parents.Add(HeaderFormat.ReadId(ref headers, "parent "u8, algorithm)
-                ?? throw new GitInvalidDataException("The commit has an invalid parent."));
-        }
+        var (tree, parents) = ReadLinks(ref headers, algorithm);
 
         // The encoding applies to the whole commit, including the headers that come before it.
         var encoding = HeaderFormat.FindEncoding(headers);
@@ -67,6 +77,20 @@ internal static class CommitFormat
         }
 
         return new CommitFields(
-            tree, [.. parents], author ?? GitIdentity.Empty, committer ?? GitIdentity.Empty, GitText.Decode(message, encoding), [.. additional]);
+            tree, parents, author ?? GitIdentity.Empty, committer ?? GitIdentity.Empty, GitText.Decode(message, encoding), [.. additional]);
+    }
+
+    private static (ObjectId TreeId, ObjectId[] ParentIds) ReadLinks(ref ReadOnlySpan<byte> headers, GitHashAlgorithm algorithm)
+    {
+        var tree = HeaderFormat.ReadId(ref headers, "tree "u8, algorithm)
+            ?? throw new GitInvalidDataException("The commit has no valid tree.");
+        var parents = new List<ObjectId>();
+        while (headers.StartsWith("parent "u8))
+        {
+            parents.Add(HeaderFormat.ReadId(ref headers, "parent "u8, algorithm)
+                ?? throw new GitInvalidDataException("The commit has an invalid parent."));
+        }
+
+        return (tree, [.. parents]);
     }
 }

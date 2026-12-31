@@ -18,6 +18,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Complete trees built in memory, from contents or streams, with dangerous paths refused | Available |
 | Push of a new commit to a server over HTTPS, without a local repository | Available |
 | Tags created and deleted on a server over HTTPS, never replaced | Available |
+| History listed like `git log`: order, range, paths, first parent; a truncated history is reported | Available |
 | Clone and fetch in memory over HTTPS: chosen branches, tags, limited depth | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
 
