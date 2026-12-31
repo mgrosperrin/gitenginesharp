@@ -2,7 +2,7 @@
 
 A Git client library written entirely in .NET 11. No native dependency: it runs wherever .NET runs, without an installed `git` or `ssh`.
 
-> **Status: under construction.** No repository can be opened yet: only Git objects in memory are available. The design is in [`docs/plan.md`](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) and progress is tracked in the [1.0.0 milestone](https://github.com/mgrosperrin/gitenginesharp/milestone/1).
+> **Status: under construction.** Files can be published to a server over HTTPS. Local repositories cannot be opened yet. The design is in [`docs/plan.md`](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) and progress is tracked in the [1.0.0 milestone](https://github.com/mgrosperrin/gitenginesharp/milestone/1).
 
 | Package | Content |
 |---|---|
@@ -16,27 +16,43 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Object IDs, SHA-1 with collision detection, SHA-256 | Available |
 | Blobs, trees and commits, read and written in memory with the same IDs as Git | Available |
 | Complete trees built in memory, from contents or streams, with dangerous paths refused | Available |
+| Push of a new commit to a server over HTTPS, without a local repository | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
+
+This publishes files to a branch without writing anything to disk:
 
 ```csharp
 using GitEngineSharp;
 
-var files = new GitTreeBuilder();
+using var remote = new GitRemote("https://github.com/ada/application.git", GitCredentials.Basic("ada", token));
+var main = await remote.GetBranchAsync("main", cancellationToken);
+
+var files = new GitTreeBuilder(main.HashAlgorithm);
 files.AddFile("README.md", "# Hello\n"u8.ToArray());
 files.AddFile("src/build.sh", "echo hello\n"u8.ToArray(), GitFileMode.Executable);
 var tree = files.Build();
 
 var author = new GitIdentity("Ada", "ada@example.com", DateTimeOffset.Now);
-var commit = GitCommit.Create(tree.Id, [], author, author, "Say hello");
+ObjectId[] parents = main.CommitId is { } last ? [last] : [];
+var commit = GitCommit.Create(tree.Id, parents, author, author, "Say hello");
 
-Console.WriteLine(commit.Id); // the ID that git would give
+var result = await remote.PushAsync(commit, tree, main, cancellationToken);
+if (result.Status is not (GitPushStatus.Updated or GitPushStatus.AlreadyUpToDate))
+{
+    Console.WriteLine($"{result.Status}: {result.Reason}");
+}
 ```
+
+- The branch is never overwritten: if it changed after `GetBranchAsync`, the status is `BranchMoved` and nothing is sent.
+- A refusal by the server is a result, with its reason. If everything was sent but the answer was lost, `GitPushOutcomeUnknownException` says so. Calling `PushAsync` again with the same arguments is then safe.
+- Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet.
+- Credentials are sent only to the server of the URL, and are removed from error messages.
 
 ## Unsupported features
 
 Nothing is skipped silently. An operation that needs something this library does not support, such as an SSH remote, Git LFS or a hook, throws `GitFeatureNotSupportedException` before changing anything. A property next to each such operation tells in advance whether it can run.
 
-Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. The operations concerned are still to come.
+Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. The operations concerned by these options are still to come. For a remote, see `GitRemote.IsPushSupported`.
 
 ## Third-party software
 

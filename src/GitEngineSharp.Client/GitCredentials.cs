@@ -15,7 +15,7 @@ public sealed class GitCredentials
     private GitCredentials(string scheme, string parameter, params string[] secrets)
     {
         Header = new AuthenticationHeaderValue(scheme, parameter);
-        _secrets = [.. secrets.Append(parameter).SelectMany(s => new[] { s, Uri.EscapeDataString(s) }).Distinct().OrderByDescending(s => s.Length)];
+        _secrets = [.. secrets.Append(parameter).SelectMany(GetForms).Distinct().OrderByDescending(s => s.Length)];
     }
 
     internal AuthenticationHeaderValue Header { get; }
@@ -59,6 +59,13 @@ public sealed class GitCredentials
     /// <summary>Says which kind of credentials this is, without revealing them.</summary>
     /// <returns>A text without any secret.</returns>
     public override string ToString() => $"{Header.Scheme} credentials (hidden)";
+
+    /// <summary>The secret as it is, in a URL, and in hexadecimal: .NET shows malformed answers this way.</summary>
+    private static string[] GetForms(string secret)
+    {
+        var bytes = Encoding.UTF8.GetBytes(secret);
+        return [secret, Uri.EscapeDataString(secret), Convert.ToHexString(bytes), BitConverter.ToString(bytes)];
+    }
 
     /// <summary>The length of the longest text that <see cref="Redact(string)"/> hides.</summary>
     internal int MaxSecretLength => _secrets[0].Length;

@@ -30,7 +30,7 @@ internal sealed class PackWriter : IDisposable
         _contentHash = FastHash.Create(algorithm);
     }
 
-    /// <summary>Writes a pack and flushes it, without completing the output.</summary>
+    /// <summary>Writes a pack. Its end, without which it is invalid, is neither flushed nor completed: the caller does it.</summary>
     /// <param name="output">Where to write.</param>
     /// <param name="objects">The objects, without duplicates.</param>
     /// <param name="algorithm">The hash algorithm of the repository.</param>
@@ -50,7 +50,6 @@ internal sealed class PackWriter : IDisposable
         var checksum = FastHash.Finish(writer._checksum);
         checksum.CopyTo(output.GetSpan(checksum.ByteLength));
         output.Advance(checksum.ByteLength);
-        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
         return checksum;
     }
 

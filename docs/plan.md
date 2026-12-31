@@ -176,31 +176,15 @@ HTTP makes one request per exchange; SSH would keep a channel open. The contract
 
 Objects and references are read through two abstractions, each with an in-memory version and an on-disk version. History, merge bases, merge and rebase build on them, so they also work **without a working tree**. Only the index, status and checkout require a disk.
 
-### Intended API for phase 1
+### API for phase 1
 
-A sketch, to be adjusted during implementation:
+The [README](../README.md#what-works-today) shows it in full.
 
-```csharp
-await using var remote = GitRemote.Https(
-    new Uri("https://git.example.com/team/application.git"),
-    GitCredentials.Basic("user", token));
-
-var tree = new GitTreeBuilder();
-tree.AddFile("README.md", "# My application"u8);
-tree.AddFile("src/Program.cs", content);
-tree.AddFile("build.sh", script, GitFileMode.Executable);
-
-GitBranchTip tip = await remote.GetBranchAsync("main", ct);
-
-GitCommit commit = GitCommit.Create(
-    tree, message: "Generated version", author: author, parent: tip.CommitId);
-
-GitPushResult result = await remote.PushAsync(commit, tip, ct);
-```
-
-- `tip` carries the expected state of the branch, or its absence. If it has changed in the meantime, the result says so and nothing is overwritten.
+- `GitRemote.GetBranchAsync` gives the expected state of the branch, or its absence. If it has changed when `PushAsync` runs, the result says so and nothing is overwritten.
+- The last commit of the branch must be a parent of the new one. Replacing history comes later, with the protected force push.
 - A server rejection is a **result** (`Rejected`, with the reason). A network failure or an invalid response is an **exception**.
-- If the connection drops after sending, the state is unknown. The library reports it and does not resend on its own.
+- If the connection drops after sending, the state is unknown. The library reports it with `GitPushOutcomeUnknownException` and does not resend on its own.
+- Secrets that a server sends back are removed from messages and exceptions.
 
 ## 5. Security
 
