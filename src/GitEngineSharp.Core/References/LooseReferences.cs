@@ -105,7 +105,7 @@ internal sealed class LooseReferences(RepositoryLocation location, GitHashAlgori
     {
         try
         {
-            return new DirectoryInfo(directory).GetFileSystemInfos();
+            return FileRetry.Run(() => new DirectoryInfo(directory).GetFileSystemInfos());
         }
         catch (DirectoryNotFoundException)
         {

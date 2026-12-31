@@ -16,6 +16,9 @@ internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algori
     private const int BufferLength = 32 * 1024;
     private const int MaxAttempts = 100;
 
+    // As in Git, no one can change the file.
+    private const UnixFileMode Mode = UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
+
     /// <summary>How new files are written.</summary>
     public required LooseObjectOptions Options { get; init; }
 
@@ -137,11 +140,37 @@ internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algori
             }
 
             Options.Permissions?.Apply(temporary);
-            ReadOnlyFile.Install(temporary, path);
+            Install(temporary, path);
         }
         finally
         {
-            ReadOnlyFile.Delete(temporary);
+            Delete(temporary);
+        }
+    }
+
+    private static void Install(string temporary, string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.SetAttributes(temporary, FileAttributes.ReadOnly);
+        }
+
+        try
+        {
+            File.Move(temporary, path, overwrite: false);
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            // Another thread or program has just written the same object.
+        }
+    }
+
+    private static void Delete(string temporary)
+    {
+        if (File.Exists(temporary))
+        {
+            File.SetAttributes(temporary, FileAttributes.Normal);
+            File.Delete(temporary);
         }
     }
 
@@ -169,6 +198,18 @@ internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algori
 
     private FileStream CreateFile(string path, string parent)
     {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            Options = FileOptions.Asynchronous,
+        };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = Mode;
+        }
+
         for (var i = 1; ; i++)
         {
             try
@@ -179,7 +220,7 @@ internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algori
                     Options.Permissions?.Apply(parent);
                 }
 
-                return ReadOnlyFile.Create(path, FileOptions.Asynchronous);
+                return new FileStream(path, options);
             }
             catch (Exception e) when (i < MaxAttempts && IsDeletion(e))
             {
