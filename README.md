@@ -17,6 +17,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Blobs, trees, commits and annotated tags, read and written in memory with the same IDs as Git | Available |
 | Complete trees built in memory, from contents or streams, with dangerous paths refused | Available |
 | Push of a new commit to a server over HTTPS, without a local repository | Available |
+| A branch replaced, only if it has not changed since it was read (like `--force-with-lease`) | Available |
 | Tags created and deleted on a server over HTTPS, never replaced | Available |
 | History listed like `git log`: order, range, paths, first parent; a truncated history is reported | Available |
 | Nearest tag and number of commits, as `git describe` and `git rev-list --count` give them | Available |
@@ -50,7 +51,8 @@ if (result.Status is not (GitPushStatus.Updated or GitPushStatus.AlreadyUpToDate
 }
 ```
 
-- Commits of someone else are never overwritten: if the branch changed after `GetBranchAsync`, it is left as it is and the status is `ReferenceMoved`.
+- `PushAsync` never overwrites the commits of someone else: if the branch changed after `GetBranchAsync`, it is left as it is and the status is `ReferenceMoved`. Nothing bypasses this check.
+- `ForcePushAsync` replaces the history: commits that the branch had when it was read are lost if the new history lacks them, including those of others. Read the branch before the history that you rewrite.
 - A refusal by the server is a result, with its reason. If everything was sent but the answer was lost, `GitPushOutcomeUnknownException` says so: look for the commit in the history before you publish again.
 - Files are stored exactly as given: `.gitattributes` rules, such as Git LFS, are not applied yet. Replacing a file that the original commit stores with Git LFS is refused, unless `GitRepositoryOptions.Lfs` is ignored. `IsAddFileSupported` tells it in advance.
 - Credentials are sent only to the server of the URL, and are removed from error messages.
