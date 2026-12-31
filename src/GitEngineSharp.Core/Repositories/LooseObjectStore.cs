@@ -229,9 +229,18 @@ internal sealed class LooseObjectStore(string directory, GitHashAlgorithm algori
         }
     }
 
-    /// <summary>Whether a directory does not exist any longer. While it is being deleted, Windows refuses access to it.</summary>
+    /// <summary>
+    /// Whether a directory does not exist any longer. While it is being deleted, Windows refuses access to it, and macOS can say that the
+    /// path is invalid.
+    /// </summary>
     private static bool IsDeletion(Exception error)
     {
+        const int InvalidArgument = 22;
+        if (OperatingSystem.IsMacOS() && error is IOException { HResult: InvalidArgument })
+        {
+            return true;
+        }
+
         if (OperatingSystem.IsWindows() && error is UnauthorizedAccessException)
         {
             Thread.Sleep(1);

@@ -201,7 +201,14 @@ public sealed class LooseObjectStoreTests : IDisposable
             {
                 while (!stop.IsCancellationRequested)
                 {
-                    _git.Git("prune", "--expire=1.hour.ago");
+                    try
+                    {
+                        _git.Git("prune", "--expire=1.hour.ago");
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // Git sometimes fails because this test deletes an object that it has just listed.
+                    }
                 }
             },
             Token);
