@@ -36,7 +36,7 @@ internal readonly record struct FileStamp
 
     public uint GroupId { get; init; }
 
-    /// <summary>The size, or zero if the content must be compared whatever the other properties are.</summary>
+    /// <summary>The size, or zero if the content must be compared whatever the other properties are: that of a link can be unknown.</summary>
     public uint Size { get; init; }
 
     /// <summary>Reads the properties of a file, which must exist. A symbolic link is not followed.</summary>
@@ -75,12 +75,13 @@ internal readonly record struct FileStamp
 
     private static long GetLength(FileInfo file)
     {
-        if (file.Attributes.HasFlag(FileAttributes.Directory) && file.LinkTarget is null)
+        // Git uses the size of the target. .NET gives none on Windows, nor for a link to a directory.
+        if (file.LinkTarget is { } target)
         {
-            return 0;
+            // Bytes that are not valid UTF-8 were replaced, and their number is lost.
+            return target.Contains('\uFFFD', StringComparison.Ordinal) ? 0 : Encoding.UTF8.GetByteCount(target);
         }
 
-        // Windows gives no size to a link. Git uses that of its target.
-        return OperatingSystem.IsWindows() && file.LinkTarget is { } target ? Encoding.UTF8.GetByteCount(target) : file.Length;
+        return file.Attributes.HasFlag(FileAttributes.Directory) ? 0 : file.Length;
     }
 }

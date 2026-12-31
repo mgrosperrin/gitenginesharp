@@ -20,7 +20,7 @@ internal sealed class LockedIndex : IDisposable
         Index = index;
     }
 
-    /// <summary>The content to change or to replace.</summary>
+    /// <summary>The content to change or to replace. A new one can contain entries of the previous one, as they are.</summary>
     public StagingIndex Index { get; set; }
 
     /// <summary>Whether the file was the same when another index was read.</summary>
@@ -36,7 +36,7 @@ internal sealed class LockedIndex : IDisposable
             return;
         }
 
-        Index.ForgetRacySizes();
+        Index.ForgetRacySizes(_original.Fingerprint);
         var version = Index.Version ?? _original.Version ?? _settings.Version;
         IndexWriter.Write(_file.Content, Index, version, _settings.SkipsHash, cancellationToken);
         _settings.Permissions?.Apply(_file.Content.Name);

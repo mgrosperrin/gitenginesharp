@@ -12,11 +12,16 @@ internal static class IndexTreeReader
     /// <param name="root">The tree.</param>
     /// <param name="read">Reads a tree from its ID.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <param name="previous">An index whose entries are reused if they have the same content, with what is known about their files.</param>
     /// <param name="maxMemory">About how many bytes the index can use.</param>
-    /// <returns>The index, in which nothing is known about the files.</returns>
+    /// <returns>The index.</returns>
     /// <exception cref="GitInvalidDataException">A tree contains names that are not allowed, or is too large.</exception>
     public static StagingIndex Read(
-        GitTree root, Func<ObjectId, CancellationToken, GitTree> read, CancellationToken cancellationToken, long maxMemory = DefaultMaxMemory)
+        GitTree root,
+        Func<ObjectId, CancellationToken, GitTree> read,
+        CancellationToken cancellationToken,
+        StagingIndex? previous = null,
+        long maxMemory = DefaultMaxMemory)
     {
         var entries = new List<IndexEntry>();
         var cache = new CacheTree();
@@ -42,7 +47,9 @@ internal static class IndexTreeReader
             var path = new GitPath((byte[])[.. directory.Prefix, .. entry.Name.Bytes]);
             if (entry.Mode != GitFileMode.Directory)
             {
-                entries.Add(new IndexEntry(path, entry.Mode, entry.Id));
+                var known = previous?.Find(path);
+                var isReused = known is { IsIntentToAdd: false } && known.Mode == entry.Mode && known.Id == entry.Id;
+                entries.Add(isReused ? known! : new IndexEntry(path, entry.Mode, entry.Id));
                 continue;
             }
 
@@ -55,7 +62,13 @@ internal static class IndexTreeReader
         }
 
         IndexEntryRules.Check(entries, cancellationToken);
-        return new StagingIndex(root.Id.Algorithm, entries) { CacheTree = cache };
+        return new StagingIndex(root.Id.Algorithm, entries)
+        {
+            CacheTree = cache,
+
+            // The reused entries are as recent as before, compared with the file they come from.
+            Fingerprint = previous?.Fingerprint ?? default,
+        };
     }
 
     /// <summary>A directory whose entries are being read.</summary>

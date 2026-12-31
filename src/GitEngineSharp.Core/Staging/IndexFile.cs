@@ -37,6 +37,11 @@ internal sealed class IndexFile(string path, GitHashAlgorithm algorithm)
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
+            if (Directory.Exists(path))
+            {
+                throw new GitInvalidDataException("The index is a directory.", e);
+            }
+
             return new StagingIndex(algorithm);
         }
 

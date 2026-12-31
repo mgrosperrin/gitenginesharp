@@ -108,7 +108,7 @@ internal sealed class StagingIndex
         return true;
     }
 
-    /// <summary>Records the properties of a file whose content is that of its entry.</summary>
+    /// <summary>Records the properties of a file that was just compared: its content is that of its entry.</summary>
     /// <exception cref="ArgumentException">There is no merged entry for this path.</exception>
     public void SetStamp(GitPath path, FileStamp stamp)
     {
@@ -142,10 +142,7 @@ internal sealed class StagingIndex
     /// Whether a file could have changed after the index was written without any visible effect on its properties, because both happened
     /// during the same second.
     /// </summary>
-    public bool IsRacy(IndexEntry entry) =>
-        entry.Mode != GitFileMode.Submodule
-        && Fingerprint.ModificationSeconds is not 0 and var seconds
-        && entry.Stamp.ModificationSeconds >= seconds;
+    public bool IsRacy(IndexEntry entry) => IsRacy(entry, Fingerprint);
 
     /// <summary>
     /// Forgets the size of the files that could have changed without any visible effect: writing the index again makes it more recent than
@@ -155,16 +152,22 @@ internal sealed class StagingIndex
     /// Git compares the content here, and forgets the size only if it is different. Without that, it is compared by the next command that
     /// needs it. An empty size is also that of an empty file: Git and <see cref="FileComparer"/> then look at the ID.
     /// </remarks>
-    public void ForgetRacySizes()
+    /// <param name="replaced">The file that will be replaced, from which some entries can come.</param>
+    public void ForgetRacySizes(IndexFingerprint replaced)
     {
         foreach (ref var entry in CollectionsMarshal.AsSpan(_entries))
         {
-            if (!entry.IsStampVerified && entry.Stamp.Size != 0 && IsRacy(entry))
+            if (!entry.IsStampVerified && entry.Stamp.Size != 0 && (IsRacy(entry) || IsRacy(entry, replaced)))
             {
                 entry = entry with { Stamp = entry.Stamp with { Size = 0 } };
             }
         }
     }
+
+    private static bool IsRacy(IndexEntry entry, IndexFingerprint file) =>
+        entry.Mode != GitFileMode.Submodule
+        && file.ModificationSeconds is not 0 and var seconds
+        && entry.Stamp.ModificationSeconds >= seconds;
 
     private void RemoveFilesAbove(IndexEntry entry)
     {

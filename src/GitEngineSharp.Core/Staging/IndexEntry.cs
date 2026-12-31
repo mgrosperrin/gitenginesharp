@@ -14,6 +14,7 @@ internal sealed record IndexEntry(GitPath Path, GitFileMode Mode, ObjectId Id)
 
     /// <summary>
     /// Whether the content was compared with the file after the index was read. Otherwise, the properties can be too recent to be conclusive.
+    /// To reuse properties, copy the whole entry, and not only <see cref="Stamp"/>.
     /// </summary>
     public bool IsStampVerified { get; init; } = true;
 

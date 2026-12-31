@@ -52,7 +52,9 @@ internal sealed class FileComparer
         var (known, current) = (entry.Stamp, file.Stamp);
         if (known.Size != current.Size)
         {
-            return known.Size == 0 ? FileComparison.Unknown : FileComparison.DifferentSize;
+            // A link is never empty: its size is unknown.
+            var isUnknown = known.Size == 0 || (current.Size == 0 && file.Mode == GitFileMode.SymbolicLink);
+            return isUnknown ? FileComparison.Unknown : FileComparison.DifferentSize;
         }
 
         // Without a size, the entry was not compared with the file, unless the content is really empty.

@@ -204,8 +204,81 @@ public sealed class IndexFileTests : IDisposable
         // A file that was compared after the reading keeps its size.
         using var locked = _git.OpenIndex().Lock(IndexSample.Token);
         locked.Index.SetStamp("file", FileState.Read(path)!.Value.Stamp with { ModificationSeconds = uint.MaxValue });
-        locked.Index.ForgetRacySizes();
+        locked.Index.ForgetRacySizes(locked.Index.Fingerprint);
         Assert.Equal(7u, locked.Index.Find("file")!.Stamp.Size);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Racy_entries_lose_their_size_in_another_index(bool isFromTree)
+    {
+        _git.WriteFile("file", "content");
+        _git.Git("add", ".");
+        var tree = ObjectId.Parse(_git.Git("write-tree"));
+        var path = Path.Join(_git.Path, "file");
+        var time = File.GetLastWriteTimeUtc(path);
+        File.WriteAllText(path, "Content");
+        File.SetLastWriteTimeUtc(path, time);
+        File.SetLastWriteTimeUtc(_git.GetIndexPath(), time);
+
+        using (var locked = _git.OpenIndex().Lock(IndexSample.Token))
+        {
+            var original = locked.Index;
+            if (isFromTree)
+            {
+                locked.Index = IndexTreeReader.Read(
+                    GitTree.Parse(_git.Run([], "cat-file", "tree", tree.ToString())), (_, _) => throw new InvalidOperationException(), IndexSample.Token, original);
+                Assert.True(locked.Index.IsRacy(locked.Index.Find("file")!));
+            }
+            else
+            {
+                locked.Index = new StagingIndex(GitHashAlgorithm.Sha1);
+                locked.Index.Add(original.Find("file")!);
+            }
+
+            Assert.Equal(7u, locked.Index.Find("file")!.Stamp.Size);
+            locked.Commit(IndexSample.Token);
+        }
+
+        File.SetLastWriteTimeUtc(_git.GetIndexPath(), time.AddSeconds(10));
+        Assert.Equal(0u, _git.OpenIndex().Read(IndexSample.Token).Find("file")!.Stamp.Size);
+        Assert.Equal("AM file", _git.Git("status", "--porcelain"));
+    }
+
+    [Fact]
+    public void Directory_is_not_an_index()
+    {
+        Directory.CreateDirectory(_git.GetIndexPath());
+        Assert.Throws<GitInvalidDataException>(() => _git.OpenIndex().Read(IndexSample.Token));
+        Assert.Throws<GitInvalidDataException>(() => _git.OpenIndex().Lock(IndexSample.Token));
+        Assert.False(File.Exists(_git.GetIndexPath() + ".lock"));
+    }
+
+    [Fact]
+    public void Links_to_directories_are_compared()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var link = Path.Join(_git.Path, "link");
+        Directory.CreateDirectory(Path.Join(_git.Path, "dir\u00e9"));
+        File.CreateSymbolicLink(link, "dir\u00e9");
+        _git.Git("add", "link");
+        var state = FileState.Read(link)!.Value;
+        Assert.Equal((GitFileMode.SymbolicLink, 5u), (state.Mode, state.Stamp.Size));
+        var index = _git.OpenIndex().Read(IndexSample.Token);
+        var entry = index.Find("link")!;
+        Assert.Equal(5u, entry.Stamp.Size);
+
+        // .NET replaces the bytes that are not valid UTF-8: the size is unknown, and the target must be compared.
+        File.Delete(link);
+        File.CreateSymbolicLink(link, "\uFFFD");
+        state = FileState.Read(link)!.Value;
+        Assert.Equal(0u, state.Stamp.Size);
+        Assert.Equal(FileComparison.Unknown, new FileComparer(_git.GetConfiguration()).Compare(index, entry, state));
     }
 
     [Fact]
