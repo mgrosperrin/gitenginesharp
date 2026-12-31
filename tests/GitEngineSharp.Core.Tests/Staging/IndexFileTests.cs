@@ -307,6 +307,7 @@ public sealed class IndexFileTests : IDisposable
         Assert.Equal(FileComparison.Same, Compare(entry with { IsSkippedInWorkTree = true }, file with { Stamp = default }));
 
         var link = entry with { Mode = GitFileMode.SymbolicLink };
+        _git.Git("config", "core.symlinks", "true");
         Assert.Equal(FileComparison.Different, Compare(link, file));
         _git.Git("config", "core.symlinks", "false");
         Assert.Equal(FileComparison.Same, Compare(link, file));
