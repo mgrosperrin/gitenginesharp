@@ -36,6 +36,12 @@ public readonly struct GitPath : IEquatable<GitPath>, IComparable<GitPath>
 
     internal ReadOnlyMemory<byte> Memory => _bytes;
 
+    /// <summary>The path without its directories.</summary>
+    internal GitPath GetName() => new(_bytes[(Bytes.LastIndexOf((byte)'/') + 1)..]);
+
+    /// <summary>The path of the directory that contains it, or an empty path at the root.</summary>
+    internal GitPath GetDirectory() => new(_bytes[..Math.Max(0, Bytes.LastIndexOf((byte)'/'))]);
+
     /// <summary>Converts a text to a path, encoded in UTF-8.</summary>
     /// <param name="path">The path, with "/" between directories.</param>
     public static implicit operator GitPath(string path) => new(path);

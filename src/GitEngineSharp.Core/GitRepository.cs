@@ -209,19 +209,32 @@ public sealed class GitRepository : IDisposable
     /// <param name="options">Which changes to list, or null for all of them.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The changes, in the order of the paths. Directories are not listed, only the files that they contain.</returns>
-    /// <remarks>Only directories that differ are read, and never the content of a submodule.</remarks>
+    /// <remarks>
+    /// Only directories that differ are read, and never the content of a submodule. To find renames, files that were added or deleted
+    /// are read too.
+    /// </remarks>
     /// <exception cref="ArgumentException">A path is invalid.</exception>
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
     /// <exception cref="GitException">
-    /// An ID designates a file, an object is corrupted, or there are millions of changes, which a small hostile repository can describe.
+    /// An ID designates a file, an object is corrupted, a file to compare exceeds 1 GB, or there are millions of changes, which a small
+    /// hostile repository can describe.
     /// </exception>
-    public IReadOnlyList<GitFileChange> GetChanges(
+    public GitFileChanges GetChanges(
         ObjectId? oldId, ObjectId? newId, GitDiffOptions? options = null, CancellationToken cancellationToken = default)
     {
         options ??= new GitDiffOptions();
         var paths = PathSelection.Create(options.Paths);
-        return new TreeComparer(this).Compare(
+        var changes = new TreeComparer(this).Compare(
             FindTree(oldId, cancellationToken), FindTree(newId, cancellationToken), paths, cancellationToken);
+        if (options.RenameDetection == GitRenameDetection.None)
+        {
+            return new GitFileChanges(changes, isRenameDetectionLimited: false);
+        }
+
+        var settings = new RenameSettings(
+            options.RenameDetection == GitRenameDetection.RenamesAndCopies, options.MinimumSimilarity, options.RenameLimit);
+        var detector = new RenameDetector(this, settings);
+        return new GitFileChanges(detector.Detect(changes, cancellationToken), detector.IsLimited);
     }
 
     /// <summary>Releases the memory. The repository must no longer be used.</summary>

@@ -88,7 +88,8 @@ internal sealed class TreeSample : IDisposable
         return string.Concat(changes.Select(change =>
         {
             var (old, @new) = (change.Old ?? none, change.New ?? none);
-            return $":{GetMode(old)} {GetMode(@new)} {old.Id} {@new.Id} {change.Kind.ToString()[0]}\t{change.Path}\n";
+            var from = change.Similarity is { } similarity ? $"{similarity:000}\t{old.Path}" : "";
+            return $":{GetMode(old)} {GetMode(@new)} {old.Id} {@new.Id} {change.Kind.ToString()[0]}{from}\t{change.Path}\n";
         }));
 
         static string GetMode(GitFileVersion version) => Convert.ToString((int)version.Mode, 8).PadLeft(6, '0');

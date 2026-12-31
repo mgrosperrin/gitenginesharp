@@ -6,6 +6,8 @@ public sealed class GetChangesTests
 {
     private static readonly string[] _names = ["a", "a.b", "a-b", "a0", "b", "é"];
 
+    private static readonly GitDiffOptions _withoutRenames = new() { RenameDetection = GitRenameDetection.None };
+
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Theory]
@@ -20,13 +22,13 @@ public sealed class GetChangesTests
         var pairs = ids.Skip(1).Select((id, i) => (ids[random.Next(Math.Max(0, i - 3), i + 1)], id)).ToList();
 
         var expected = sample.CompareWithGit(pairs);
-        Assert.Equal(expected, pairs.Select(p => sample.Compare(p.Item1, p.id)));
+        Assert.Equal(expected, pairs.Select(p => sample.Compare(p.Item1, p.id, _withoutRenames)));
         Assert.True(expected.Count(e => e.Contains(" T\t", StringComparison.Ordinal)) > 10);
 
         string[] selections = ["a", "a/", "a/a", "a/b/", "b/a.b/a", "a a/b", "a/ a", "a0/a a/a/a b", "missing", "é/é"];
         foreach (var paths in selections)
         {
-            var options = new GitDiffOptions { Paths = [.. paths.Split(' ').Select(GitPath.FromString)] };
+            var options = new GitDiffOptions { RenameDetection = GitRenameDetection.None, Paths = [.. paths.Split(' ').Select(GitPath.FromString)] };
             Assert.Equal(sample.CompareWithGit(pairs, [.. $"-- {paths}".Split(' ')]), pairs.Select(p => sample.Compare(p.Item1, p.id, options)));
         }
     }
@@ -83,7 +85,7 @@ public sealed class GetChangesTests
         {
             var (old, @new) = (CreateRandom(), CreateRandom());
             var expected = sample.Git.Git("diff-tree", "-r", "--raw", "--no-abbrev", $"{old}", $"{@new}");
-            Assert.Equal(expected, sample.Compare(old, @new).TrimEnd('\n'));
+            Assert.Equal(expected, sample.Compare(old, @new, _withoutRenames).TrimEnd('\n'));
         }
 
         // Unsorted, with duplicates and old modes.
@@ -100,7 +102,7 @@ public sealed class GetChangesTests
         var directory = CreateTree(sample, ("40000", "a", $"{CreateTree(sample, ("100644", "b", blob))}"));
         var file = CreateTree(sample, ("100644", "a/", blob));
 
-        var changes = sample.Repository.GetChanges(directory, file, cancellationToken: Cancellation);
+        var changes = sample.Repository.GetChanges(directory, file, _withoutRenames, Cancellation);
 
         Assert.Equal("Deleted a/b, Added a/", Describe(changes));
     }

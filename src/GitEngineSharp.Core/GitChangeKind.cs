@@ -14,4 +14,10 @@ public enum GitChangeKind
 
     /// <summary>The path now designates something else: for example, a file became a symbolic link or a submodule.</summary>
     TypeChanged,
+
+    /// <summary>The file moved, possibly with some changes. Its old path no longer designates it.</summary>
+    Renamed,
+
+    /// <summary>The file is new, and its content comes from another one, possibly with some changes.</summary>
+    Copied,
 }
