@@ -68,9 +68,11 @@ internal static class StatusSample
             ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--no-renames", .. untracked, .. ignored];
         var actual = git.Format(status).Order(StringComparer.Ordinal).ToList();
         var expected = RunGit();
-        if (!expected.SequenceEqual(actual) && expected.Count >= actual.Count)
+        if (!expected.SequenceEqual(actual))
         {
-            // If the size of a file changed, old versions of Git do not look whether a conversion explains it.
+            // If the size of a file changed, old versions of Git do not look whether a conversion explains it. Git does not see
+            // either that new attributes change the meaning of a file whose dates are the same. This library sees it if the file was changed
+            // in the same second as the index, which Git can tell apart when it uses nanoseconds.
             git.Environment["GIT_INDEX_FILE"] = git.WriteIndexWithoutStamps();
             expected = RunGit();
             git.Environment.Remove("GIT_INDEX_FILE");
