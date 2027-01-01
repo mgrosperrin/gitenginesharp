@@ -314,6 +314,7 @@ public class GitRemoteTests
         Assert.Contains($"```csharp\n{GetRegion(source, "disk")}\n{GetRegion(source, "synchronize")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "status")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "commit")}\n```", readme, StringComparison.Ordinal);
+        Assert.Contains($"```csharp\n{GetRegion(source, "version")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "merge")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "cherry-pick")}\n```", readme, StringComparison.Ordinal);
         using (var example = ReadmeExample.Connect("token"))
@@ -346,6 +347,7 @@ public class GitRemoteTests
         await ReadmeExample.CommitAsync(local, origin, Cancellation);
         Assert.Equal("Describe the change", repository.Git("log", "-1", "--format=%s", "main"));
         await ReadmeExample.SwitchAsync(path, Cancellation);
+        ReadmeExample.ReadVersion(path, Cancellation);
 
         // The other branch starts before the last commit.
         repository.GitWithInput(

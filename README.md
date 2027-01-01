@@ -248,6 +248,22 @@ await repository.SwitchAsync("main", cancellationToken: cancellationToken);
 - A commit can never write outside the working directory or in `.git`. Two files that would have the same name on the disk, such as `a` and `A` on Windows, are an error, where Git keeps only one.
 - A submodule only gets an empty directory, as with Git by default.
 
+This finds the last version and the number of commits since then, which is what a tool needs to calculate the next version:
+
+```csharp
+using var project = GitRepository.Open(path);
+var head = project.Head;
+var options = new GitNearestTagOptions
+{
+    IncludesLightweightTags = true,
+    Filter = t => t.Name.ToString().StartsWith("refs/tags/v", StringComparison.Ordinal),
+};
+var nearest = project.FindNearestTag(head.TargetId!.Value, options, cancellationToken);
+Console.WriteLine($"{nearest?.Tag.Name}, {nearest?.Distance} commits ago, on {head.SymbolicTarget?.ToString() ?? "no branch"}");
+```
+
+If the clone is shallow and the missing commits could change the result, `FindNearestTag` throws `GitTruncatedHistoryException` instead of giving a wrong version.
+
 ## Unsupported features
 
 Nothing is skipped silently. An operation that needs something this library does not support, such as an SSH remote, Git LFS or a hook, throws `GitFeatureNotSupportedException` before changing anything. A property next to each such operation tells in advance whether it can run.
