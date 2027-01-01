@@ -35,6 +35,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Configuration of Git read and changed like `git config`: levels, includes, conditions, comments kept | Available |
 | Comparison of two contents line by line, written as hunks that `git apply` accepts. The whitespace options of Git are available; as with Git, a patch made with them may not apply | Available |
 | Three-way merge of a content: conflicts as ranges of lines, markers in the styles `merge`, `diff3` and `zdiff3`, resolution with `ours`, `theirs`, `union` or your own choice | Available |
+| Merge of two commits in memory, with the tree and the conflicts of `git merge-tree --write-tree`: renamed files and directories, crossed histories, conflicts listed with their three versions | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
 
 This publishes a complete set of files to a branch without writing anything to disk. **Files of the branch that are not in the set are removed**, so use a branch that your application owns:
@@ -108,6 +109,33 @@ foreach (var file in repository.GetChanges(latest.Id, newest, cancellationToken:
 }
 ```
 
+This merges the branch `topic` into `main`, without a working tree. The new commit has two parents, and only what the server lacks is sent:
+
+```csharp
+var target = await remote.GetBranchAsync("main", cancellationToken);
+using var history = await remote.CloneAsync(new GitFetchOptions { Branches = ["main", "topic"] }, cancellationToken);
+var topic = history.FindReference("refs/remotes/origin/topic")!.TargetId!.Value;
+
+var labels = new GitTreeMergeOptions { OursLabel = "main", TheirsLabel = "topic" };
+var merge = history.MergeTrees(target.CommitId!.Value, topic, labels, cancellationToken);
+if (merge.IsClean)
+{
+    var merger = new GitIdentity("Ada", "ada@example.com", DateTimeOffset.Now);
+    var mergeCommit = GitCommit.Create(merge.TreeId, [target.CommitId.Value, topic], merger, merger, "Merge branch 'topic'");
+    var sent = await remote.PushAsync(mergeCommit, merge.Tree, target, cancellationToken);
+    Console.WriteLine(sent.Status);
+}
+
+foreach (var conflict in merge.Conflicts)
+{
+    Console.WriteLine($"{conflict.Kind}: {conflict.Message}");
+}
+```
+
+- `MergeTrees` changes nothing in the repository: a conflict is a result, and `merge.Tree` then contains the files with their conflict markers. `ConflictedFiles` gives the versions to choose from. `merge.ReadFile` and `merge.ReadBlob` give their contents.
+- The full history of the two branches is needed to find their common ancestor. If a truncated history prevents it, this is an error, not a wrong merge.
+- For a repository on the disk, the settings of Git such as `merge.conflictStyle` and `merge.renames` apply, unless the options give another value.
+- A second form of `MergeTrees` takes the common ancestor. With the parent of a commit, it applies the changes of this commit to another one. Our version can also be the result of a previous merge: several commits are then applied one after the other in memory, as `git rebase` does.
 - The references are those of `git clone`: `refs/remotes/origin/main`, `refs/tags/v1` and so on. `FetchAsync` then retrieves only what is missing, and tells which references changed.
 - Everything received is checked before any reference changes. A truncated history is never hidden: see `IsShallow`.
 - The repository is held in memory. `MaxPackLength` limits what a server can send, 2 GB by default.
@@ -180,7 +208,7 @@ await repository.SwitchAsync("main", cancellationToken: cancellationToken);
 
 Nothing is skipped silently. An operation that needs something this library does not support, such as an SSH remote, Git LFS or a hook, throws `GitFeatureNotSupportedException` before changing anything. A property next to each such operation tells in advance whether it can run.
 
-Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. For now, `Lfs` and `ExternalFilters` have an effect on `GitTreeBuilder`, `GetStatus`, `AddAsync` and checkouts, `Hooks` on commits, changes of the index, checkouts, branches, tags, fetches and pushes of a repository on the disk, `RequiredSignatures` on commits, and `ReplacementReferences` on the history, `GetStatus`, `RemoveAsync`, `CommitAsync` and checkouts: the other operations concerned are still to come. For a remote, see `GitRemote.IsPushSupported`.
+Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. For now, `Lfs` and `ExternalFilters` have an effect on `GitTreeBuilder`, `GetStatus`, `AddAsync` and checkouts, `Hooks` on commits, changes of the index, checkouts, branches, tags, fetches and pushes of a repository on the disk, `RequiredSignatures` on commits, and `ReplacementReferences` on the history, `MergeTrees`, `GetStatus`, `RemoveAsync`, `CommitAsync` and checkouts, `ExternalDiffAndMergeDrivers` on `MergeTrees`: the other operations concerned are still to come. For a remote, see `GitRemote.IsPushSupported`.
 
 ## Third-party software
 

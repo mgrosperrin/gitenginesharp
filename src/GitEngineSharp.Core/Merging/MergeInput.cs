@@ -10,7 +10,13 @@ internal sealed class MergeInput
     private readonly LineSet _theirsCompared;
 
     private MergeInput(
-        LineSet @base, LineSet ours, LineSet theirs, LineSet oursCompared, LineSet theirsCompared, GitWhitespaceOptions whitespace)
+        LineSet @base,
+        LineSet ours,
+        LineSet theirs,
+        LineSet oursCompared,
+        LineSet theirsCompared,
+        GitWhitespaceOptions whitespace,
+        LineAlgorithm algorithm)
     {
         Base = @base;
         Ours = ours;
@@ -18,6 +24,7 @@ internal sealed class MergeInput
         _oursCompared = oursCompared;
         _theirsCompared = theirsCompared;
         Whitespace = whitespace;
+        Algorithm = algorithm;
     }
 
     public LineSet Base { get; }
@@ -28,11 +35,14 @@ internal sealed class MergeInput
 
     public GitWhitespaceOptions Whitespace { get; }
 
+    public LineAlgorithm Algorithm { get; }
+
     public static MergeInput Create(
         ReadOnlyMemory<byte> baseContent,
         ReadOnlyMemory<byte> oursContent,
         ReadOnlyMemory<byte> theirsContent,
         GitWhitespaceOptions whitespace,
+        LineAlgorithm algorithm,
         CancellationToken cancellationToken)
     {
         var ours = LineSet.Split(oursContent);
@@ -43,7 +53,8 @@ internal sealed class MergeInput
             theirs,
             Diff.Whitespace.Normalize(ours, whitespace, cancellationToken),
             Diff.Whitespace.Normalize(theirs, whitespace, cancellationToken),
-            whitespace);
+            whitespace,
+            algorithm);
     }
 
     /// <summary>Whether a line of our version and one of theirs are the same for the options.</summary>

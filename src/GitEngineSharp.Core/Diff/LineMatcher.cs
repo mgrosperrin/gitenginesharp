@@ -58,21 +58,20 @@ internal sealed class LineMatcher
     /// <summary>Returns the changes in order. At least one common line separates two of them.</summary>
     /// <param name="oldIds">The old lines: the same number means the same content.</param>
     /// <param name="newIds">The new lines.</param>
-    /// <param name="idCount">A number that is greater than every ID.</param>
+    /// <param name="flags">A flag for each possible ID, all of them false. They are false again at the end, so that they can be used for other searches.</param>
     /// <param name="cancellationToken">Stops the search.</param>
     public static List<GitLineChange> FindChanges(
-        ReadOnlySpan<int> oldIds, ReadOnlySpan<int> newIds, int idCount, CancellationToken cancellationToken)
+        ReadOnlySpan<int> oldIds, ReadOnlySpan<int> newIds, bool[] flags, CancellationToken cancellationToken)
     {
-        var matcher = new LineMatcher(KeepShared(oldIds, newIds, idCount), KeepShared(newIds, oldIds, idCount));
+        var matcher = new LineMatcher(KeepShared(oldIds, newIds, flags), KeepShared(newIds, oldIds, flags));
         matcher.Run(cancellationToken);
         matcher.AddChangeBefore(oldIds.Length, newIds.Length);
         return matcher._changes;
     }
 
     /// <summary>Returns the lines that the other content also has, with their position.</summary>
-    private static (int[] Ids, int[] Positions) KeepShared(ReadOnlySpan<int> ids, ReadOnlySpan<int> otherIds, int idCount)
+    private static (int[] Ids, int[] Positions) KeepShared(ReadOnlySpan<int> ids, ReadOnlySpan<int> otherIds, bool[] isShared)
     {
-        var isShared = new bool[idCount];
         foreach (var id in otherIds)
         {
             isShared[id] = true;
@@ -93,6 +92,11 @@ internal sealed class LineMatcher
                 shared[next] = ids[i];
                 positions[next++] = i;
             }
+        }
+
+        foreach (var id in otherIds)
+        {
+            isShared[id] = false;
         }
 
         return (shared, positions);

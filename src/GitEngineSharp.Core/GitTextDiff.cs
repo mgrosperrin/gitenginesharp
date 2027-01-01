@@ -12,7 +12,7 @@ namespace GitEngineSharp;
 public sealed class GitTextDiff
 {
     // Git's default value of core.bigFileThreshold.
-    private const int MaxContentLength = 512 * 1024 * 1024;
+    internal const int MaxContentLength = 512 * 1024 * 1024;
     private const int BinaryDetectionLength = 8000;
 
     private readonly LineSet _oldLines;
@@ -57,7 +57,7 @@ public sealed class GitTextDiff
         ReadOnlyMemory<byte> newContent,
         GitWhitespaceOptions whitespace = GitWhitespaceOptions.None,
         CancellationToken cancellationToken = default) =>
-        Compare(oldContent, newContent, whitespace, useIndentation: true, cancellationToken);
+        Compare(oldContent, newContent, whitespace, useIndentation: true, LineAlgorithm.Shortest, cancellationToken);
 
     /// <summary>Compares two contents.</summary>
     /// <param name="oldContent">The old content.</param>
@@ -66,12 +66,14 @@ public sealed class GitTextDiff
     /// <param name="useIndentation">
     /// Whether changes that could be at several places are placed according to the structure of the text, or as low as possible.
     /// </param>
+    /// <param name="algorithm">How to find the common lines.</param>
     /// <param name="cancellationToken">Stops the comparison.</param>
     internal static GitTextDiff Compare(
         ReadOnlyMemory<byte> oldContent,
         ReadOnlyMemory<byte> newContent,
         GitWhitespaceOptions whitespace,
         bool useIndentation,
+        LineAlgorithm algorithm,
         CancellationToken cancellationToken)
     {
         CheckLength(oldContent, nameof(oldContent));
@@ -85,8 +87,12 @@ public sealed class GitTextDiff
         var numbering = new LineNumbering();
         var oldIds = numbering.GetIds(oldCompared, cancellationToken);
         var newIds = numbering.GetIds(newCompared, cancellationToken);
-        var changes = LineMatcher.FindChanges(oldIds, newIds, numbering.Count, cancellationToken);
-        changes = new ChangePlacer(oldIds, newIds, useIndentation ? (oldLines, newLines) : null).Place(changes, cancellationToken);
+        var flags = new bool[numbering.Count];
+        var isHistogram = algorithm == LineAlgorithm.Histogram;
+        var changes = isHistogram
+            ? HistogramMatcher.FindChanges(oldIds, newIds, flags, cancellationToken)
+            : LineMatcher.FindChanges(oldIds, newIds, flags, cancellationToken);
+        changes = new ChangePlacer(oldIds, newIds, useIndentation ? (oldLines, newLines) : null, isHistogram ? flags : null).Place(changes, cancellationToken);
 
         var ignoresBlankLines = whitespace.HasFlag(GitWhitespaceOptions.IgnoreBlankLines);
         return new GitTextDiff(

@@ -133,4 +133,29 @@ internal static class ReadmeExample
 
         // </commit>
     }
+
+    public static async Task MergeAsync(GitRemote remote, CancellationToken cancellationToken)
+    {
+        // <merge>
+        var target = await remote.GetBranchAsync("main", cancellationToken);
+        using var history = await remote.CloneAsync(new GitFetchOptions { Branches = ["main", "topic"] }, cancellationToken);
+        var topic = history.FindReference("refs/remotes/origin/topic")!.TargetId!.Value;
+
+        var labels = new GitTreeMergeOptions { OursLabel = "main", TheirsLabel = "topic" };
+        var merge = history.MergeTrees(target.CommitId!.Value, topic, labels, cancellationToken);
+        if (merge.IsClean)
+        {
+            var merger = new GitIdentity("Ada", "ada@example.com", DateTimeOffset.Now);
+            var mergeCommit = GitCommit.Create(merge.TreeId, [target.CommitId.Value, topic], merger, merger, "Merge branch 'topic'");
+            var sent = await remote.PushAsync(mergeCommit, merge.Tree, target, cancellationToken);
+            Console.WriteLine(sent.Status);
+        }
+
+        foreach (var conflict in merge.Conflicts)
+        {
+            Console.WriteLine($"{conflict.Kind}: {conflict.Message}");
+        }
+
+        // </merge>
+    }
 }

@@ -20,6 +20,21 @@ public class GitTextDiffTests
     }
 
     [Fact]
+    public void Changes_stay_in_place_after_too_many_moves()
+    {
+        // Each time, the removed line can move by 4 lines up and by 5 lines down.
+        var placer = new ChangePlacer(new int[10], new int[9], text: null);
+        var change = new GitLineChange(4, 1, 4, 0);
+        Assert.Equal(new GitLineChange(9, 1, 9, 0), Assert.Single(placer.Place([change], TestContext.Current.CancellationToken)));
+        for (var i = 0; i < 100; i++)
+        {
+            placer.Place([change], TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(change, Assert.Single(placer.Place([change], TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
     public void Changes_are_ranges_of_lines()
     {
         var diff = Compare("a\nb\nc\nd\ne\nf\n", "a\nB\nC\nd\nx\ne\n");
@@ -93,7 +108,7 @@ public class GitTextDiffTests
         for (var i = 0; i < 2_000; i++)
         {
             var (old, @new) = random.CreateLetters();
-            var changes = GitTextDiff.Compare(old, @new, GitWhitespaceOptions.None, useIndentation, CancellationToken).Changes;
+            var changes = GitTextDiff.Compare(old, @new, GitWhitespaceOptions.None, useIndentation, LineAlgorithm.Shortest, CancellationToken).Changes;
 
             var oldLines = Split(old);
             var newLines = Split(@new);
@@ -150,12 +165,37 @@ public class GitTextDiffTests
 
         var expected = corpus.GetHunksFromGit(useIndentation ? "--indent-heuristic" : "--no-indent-heuristic");
         var actual = pairs.Select(p => DiffCorpus.GetHunks(
-            GitTextDiff.Compare(p.Old, p.New, GitWhitespaceOptions.None, useIndentation, CancellationToken)));
+            GitTextDiff.Compare(p.Old, p.New, GitWhitespaceOptions.None, useIndentation, LineAlgorithm.Shortest, CancellationToken)));
 
         // Several results are often equally right. This guards the choices that were made to give the same one as Git.
         var same = expected.Zip(actual).Count(p => p.First == p.Second);
         TestContext.Current.TestOutputHelper!.WriteLine($"{same} of {pairs.Count}");
         Assert.InRange(same, pairs.Count * 9 / 10, pairs.Count);
+    }
+
+    [Fact]
+    public void Histogram_gives_the_hunks_of_git()
+    {
+        var random = new RandomText(5);
+        var pairs = Enumerable.Range(0, 1_500).Select(i => i % 2 == 0 ? random.CreateCode() : random.CreateLetters()).ToList();
+        pairs.AddRange(Enumerable.Range(60, 8).Select(CreateFrequentLine));
+        using var corpus = new DiffCorpus(pairs);
+
+        var expected = corpus.GetHunksFromGit("--histogram", "--no-indent-heuristic");
+        var actual = pairs.Select(p => DiffCorpus.GetHunks(
+            GitTextDiff.Compare(p.Old, p.New, GitWhitespaceOptions.None, useIndentation: false, LineAlgorithm.Histogram, CancellationToken))).ToList();
+
+        if (corpus.ComparesMovedLines)
+        {
+            Assert.Equal(expected, actual);
+        }
+
+        Assert.InRange(expected.Zip(actual).Count(p => p.First == p.Second), pairs.Count * 98 / 100, pairs.Count);
+
+        // A line that is the only common one, and that is repeated about as much as what the algorithm accepts.
+        static (byte[] Old, byte[] New) CreateFrequentLine(int count) => (
+            DiffCorpus.Latin1(string.Concat(Enumerable.Range(0, count).Select(i => $"a{i}\nx\n"))),
+            DiffCorpus.Latin1(string.Concat(Enumerable.Range(0, 5).Select(i => $"x\nb{i}\nb\n"))));
     }
 
     [Theory]
@@ -180,6 +220,22 @@ public class GitTextDiffTests
 
         Assert.NotEmpty(diff.Changes);
         Assert.InRange(allocated, 0, 200L * 2 * count);
+    }
+
+    [Fact]
+    public void Many_parts_without_rare_lines_take_bounded_memory()
+    {
+        // Each part between two unique lines has only a line that is too frequent in common.
+        var old = CreateParts("x\nx\nx\n");
+        var @new = CreateParts("x\nx\ny\n");
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        var diff = GitTextDiff.Compare(old, @new, GitWhitespaceOptions.None, useIndentation: false, LineAlgorithm.Histogram, CancellationToken);
+
+        Assert.NotEmpty(diff.Changes);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - allocatedBefore, 0, 200_000_000);
+
+        static byte[] CreateParts(string lines) => DiffCorpus.Latin1(string.Concat(Enumerable.Range(0, 3_000).Select(
+            i => $"start {i}\n{string.Concat(Enumerable.Range(0, 100).Select(j => $"{i} {j} {lines.Length + lines[^2]}\n"))}{string.Concat(Enumerable.Repeat(lines, 30))}")));
     }
 
     [Fact]

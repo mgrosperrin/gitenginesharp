@@ -80,10 +80,11 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 | Active hook that the operation should trigger | Add, remove, commit, merge, rebase, checkout, reset, creation or deletion of a branch or a tag, fetch, push | **Yes** | Hook not run |
 | External diff or merge driver | Diff, merge, rebase | **Yes** | Built-in engine used |
 | Signature required but no signing function supplied | Commit, tag, rebase | **Yes** | Object created without a signature |
-| Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading, status, remove, commit, checkout | **Yes** | Original objects used |
+| Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading, merge, status, remove, commit, checkout | **Yes** | Original objects used |
 | `i18n.commitEncoding` other than UTF-8, or changes set aside by `git merge --autostash` | Commit | No | |
 | `notes.rewriteRef` | Amending a commit | No | |
 | Submodule whose files must be deleted | Remove, unless only the index changes | No | |
+| `merge.renormalize=true` | Merge | No | |
 | Partial clone, sparse checkout, split or sparse index | Those whose result depends on it | No | |
 | Unsupported rebase instruction, such as `exec` | Resuming the rebase | No | |
 | Unknown extension or format version | Opening the repository | No | |
@@ -94,6 +95,7 @@ Five clarifications:
 - The status does not examine the files of submodules before phase 7: it reports `NotExamined`, never "unchanged", unless the `ignore` settings hide these changes.
 - An option that only speeds Git up, such as `fsmonitor`, is ignored without an error, because the result stays the same. An unknown configuration key is ignored, as in Git.
 - An in-memory commit is checked by `GitTreeBuilder`, with its own options, against the `.gitattributes` files of the tree being built. Files identical to those of the original commit are left alone. There is no repository configuration in memory: line endings and encodings are not converted.
+- An in-memory merge reads the attributes `merge` and `conflict-marker-size` in the `.gitattributes` files of our version and, for a repository on the disk, in the files outside it that Git also reads. An external driver is one that the configuration defines; for a repository in memory, it is any name other than `text`, `binary` and `union`. Only the merge tells which files need one: `IsMergeTreesSupported` cannot report it, but the merge that fails has changed nothing.
 - Ignoring LFS on add can bring large files into the history. The documentation of the option must say so.
 
 At the start of each phase, the Git options that affect the shipped features are inventoried. Each one is either supported, reported with an error, or classified as having no effect on the result. A test covers each error case.
@@ -214,6 +216,16 @@ The [README](../README.md#what-works-today) shows it in full.
 - Each URL has its own credentials. Those of the application are used for the push URL only if its scheme, host and port are those of the fetch URL.
 - `http.sslVerify=false` is never applied, since it would only weaken security. `http.sslCAInfo` is ignored at the system level, where the installer of Git for Windows sets it to its own copy of the public authorities.
 - After a push, a tracking reference that could not be changed is reported in `GitPushResult.TrackingFailure`: the push itself has succeeded.
+
+### API for the in-memory merge
+
+- `GitRepository.MergeTrees` merges two commits like `git merge-tree --write-tree`, or two versions whose common ancestor is given. Cherry-pick, revert and rebase use the second form, or the third one, in which our version is the result of a previous merge.
+- A conflict is a **result**. The merged tree, the kinds of conflicts and the versions of each file are those of Git, which random histories check.
+- An option that is null takes the value of the configuration (`merge.*`, then `diff.*` where Git does so), then the default value of Git.
+- Nothing is written: the new objects are in a `GitTreeSnapshot`, ready for `GitRemote.PushAsync`. `GitTreeMerge` reads the files of the result and the versions of the conflicts, which the repository does not have.
+- A result without conflict can be our version of a next merge. Its tree then has all that the repository lacks, so each step of a rebase stands alone. The result is not exposed as a repository: its other methods would write references to objects that do not exist on the disk.
+- Lines are compared and placed like Git 2.54 and later, which compares them again once the changes of the `histogram` algorithm have moved. Older versions rarely give another result.
+- Known differences with Git: a file is never lost when it follows a renamed directory, a directory with a dangerous name is not written, and the ID of the common ancestor in the markers always has 7 digits.
 
 ## 5. Security
 

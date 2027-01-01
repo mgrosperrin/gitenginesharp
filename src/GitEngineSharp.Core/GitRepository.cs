@@ -1,6 +1,7 @@
 using GitEngineSharp.Diff;
 using GitEngineSharp.Features;
 using GitEngineSharp.History;
+using GitEngineSharp.Merging;
 using GitEngineSharp.Packs;
 using GitEngineSharp.References;
 using GitEngineSharp.Repositories;
@@ -70,21 +71,15 @@ public sealed partial class GitRepository : IDisposable
     /// <see cref="CountHistory"/>, <see cref="FindMergeBases"/> and <see cref="FindNearestTag"/>. False if the repository replaces some
     /// objects by others ("refs/replace/" or "info/grafts"), unless <see cref="GitRepositoryOptions.ReplacementReferences"/> is ignored.
     /// </summary>
-    public bool IsHistorySupported
-    {
-        get
-        {
-            try
-            {
-                return CheckHistory().IsSupported;
-            }
-            catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
-            {
-                // The methods will give the same error.
-                return false;
-            }
-        }
-    }
+    public bool IsHistorySupported => IsSupported(CheckHistory);
+
+    /// <summary>
+    /// Whether the forms of <see cref="MergeTrees(ObjectId, ObjectId, GitTreeMergeOptions?, CancellationToken)"/> can work. False in the same
+    /// cases as <see cref="IsHistorySupported"/>, or if "merge.renormalize" is true. The files are not examined: one of them can still need an
+    /// external program, if the attribute "merge" or "merge.default" gives one and both sides have changed the file. The merge then fails, but
+    /// it has changed nothing.
+    /// </summary>
+    public bool IsMergeTreesSupported => IsSupported(CheckMerge);
 
     /// <summary>
     /// Whether <see cref="GetStatus"/> can work. False if there is no working directory, or in the same cases as
@@ -374,6 +369,100 @@ public sealed partial class GitRepository : IDisposable
         return new StatusReader(disk, Objects, References).Read(options ?? new GitStatusOptions(), cancellationToken);
     }
 
+    /// <summary>
+    /// Merges two commits, like "git merge-tree --write-tree". Nothing is written to the repository, and no working tree is needed.
+    /// </summary>
+    /// <param name="oursId">Our commit, or an annotated tag.</param>
+    /// <param name="theirsId">The commit whose changes are added to ours.</param>
+    /// <param name="options">How to merge, or null for the configuration of the repository, then the default options of Git.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The merged tree, and the conflicts. A conflict is a result, not an exception.</returns>
+    /// <remarks>
+    /// The common ancestor is found in the history. If there are several ones, they are merged first, as Git does. The attributes "merge" and
+    /// "conflict-marker-size" are read in the ".gitattributes" files of our commit, and in the files outside it that Git also reads, such as
+    /// "info/attributes". Files are merged as they are stored: neither line endings nor encodings are converted.
+    /// </remarks>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// <see cref="IsMergeTreesSupported"/> is false, or an external program should merge a file. This is only known once a file needs it, but
+    /// nothing was changed.
+    /// </exception>
+    /// <exception cref="GitTruncatedHistoryException">The history is truncated, and what is missing could change the result.</exception>
+    /// <exception cref="GitException">
+    /// The commits have no common ancestor and the options do not allow it, an ID does not designate a commit, an object is corrupted, a directory
+    /// to write contains a dangerous name, or there are millions of changes.
+    /// </exception>
+    public GitTreeMerge MergeTrees(
+        ObjectId oursId, ObjectId theirsId, GitTreeMergeOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        CheckMerge().ThrowIfUnsupported();
+        return CommitMerger.Merge(this, oursId, theirsId, options ?? new GitTreeMergeOptions(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Merges two versions whose common ancestor is given, like "git merge-tree --write-tree --merge-base". This is how to apply to a version the
+    /// changes between two others: with the parent of a commit as the common ancestor and this commit as their version, its changes are applied
+    /// to ours, as "git cherry-pick" does.
+    /// </summary>
+    /// <param name="baseId">The common ancestor: a commit, an annotated tag or a tree, or null for an empty directory.</param>
+    /// <param name="oursId">Our version: a commit, an annotated tag or a tree.</param>
+    /// <param name="theirsId">The version whose changes are added to ours.</param>
+    /// <param name="options">How to merge, or null for the configuration of the repository, then the default options of Git.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The merged tree, and the conflicts. A conflict is a result, not an exception.</returns>
+    /// <remarks>See the other method for the attributes and the conversions. The history is not read.</remarks>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// <see cref="IsMergeTreesSupported"/> is false, or an external program should merge a file. This is only known once a file needs it, but
+    /// nothing was changed.
+    /// </exception>
+    /// <exception cref="GitException">
+    /// An ID designates a file, an object is corrupted, a directory to write contains a dangerous name, or there are millions of changes.
+    /// </exception>
+    public GitTreeMerge MergeTrees(
+        ObjectId? baseId,
+        ObjectId oursId,
+        ObjectId theirsId,
+        GitTreeMergeOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        CheckMerge().ThrowIfUnsupported();
+        return CommitMerger.Merge(this, baseId, oursId, theirsId, options ?? new GitTreeMergeOptions(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Merges a version into the result of a previous merge, without writing anything in the meantime. This is how to apply several commits one
+    /// after the other, as "git rebase" and "git cherry-pick" do: each result becomes our version for the next commit.
+    /// </summary>
+    /// <param name="baseId">The common ancestor: a commit, an annotated tag or a tree, or null for an empty directory.</param>
+    /// <param name="ours">The previous merge, made in this repository.</param>
+    /// <param name="theirsId">The version whose changes are added.</param>
+    /// <param name="options">How to merge, or null for the configuration of the repository, then the default options of Git.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The merged tree, and the conflicts. A conflict is a result, not an exception.</returns>
+    /// <remarks>See the other methods for the attributes, the conversions and the other exceptions.</remarks>
+    /// <exception cref="ArgumentException">The previous merge has conflicts: their markers would be merged as the content of the files.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// <see cref="IsMergeTreesSupported"/> is false, or an external program should merge a file. This is only known once a file needs it, but
+    /// nothing was changed.
+    /// </exception>
+    public GitTreeMerge MergeTrees(
+        ObjectId? baseId,
+        GitTreeMerge ours,
+        ObjectId theirsId,
+        GitTreeMergeOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ours);
+        if (!ours.IsClean)
+        {
+            throw new ArgumentException("The conflicts of the previous merge must be solved before another one.", nameof(ours));
+        }
+
+        CheckMerge().ThrowIfUnsupported();
+        return CommitMerger.Merge(this, baseId, ours, theirsId, options ?? new GitTreeMergeOptions(), cancellationToken);
+    }
+
     /// <summary>Closes the files and releases the memory. The repository must no longer be used.</summary>
     public void Dispose()
     {
@@ -386,7 +475,10 @@ public sealed partial class GitRepository : IDisposable
     /// <exception cref="GitInvalidDataException">The object is corrupted.</exception>
     internal long ReadLength(ObjectId id) => Objects.FindLength(id) ?? throw new GitObjectNotFoundException(id);
 
-    private ObjectId? FindTree(ObjectId? id, CancellationToken cancellationToken)
+    /// <summary>Finds the tree that an ID designates, whether directly or through a commit or a tag. Null is an empty directory.</summary>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitException">The ID designates a file, or an object is corrupted.</exception>
+    internal ObjectId? FindTree(ObjectId? id, CancellationToken cancellationToken)
     {
         if (id is not { } given)
         {
@@ -420,6 +512,17 @@ public sealed partial class GitRepository : IDisposable
     {
         RepositoryCreator.Create(path, options.IsBare, options.FirstBranch, options.HashAlgorithm, environment);
         return Open(path, options.RepositoryOptions, environment);
+    }
+
+    private OperationSupport CheckMerge()
+    {
+        var support = CheckHistory();
+        if (Configuration?.GetBoolean("merge.renormalize") == true)
+        {
+            support.Require(GitFeature.MergeRenormalization, "'merge.renormalize'");
+        }
+
+        return support;
     }
 
     /// <summary>Checks whether Git would follow another history than that of the objects.</summary>

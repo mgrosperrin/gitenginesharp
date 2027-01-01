@@ -11,7 +11,9 @@ namespace GitEngineSharp.Diff;
 /// <param name="maxHeldLength">
 /// The memory for what must be remembered of the original files. If it is not enough, the new files are read several times.
 /// </param>
-internal sealed class RenameDetector(GitRepository repository, RenameSettings settings, long maxHeldLength = 256 * 1024 * 1024)
+/// <param name="hints">For a merge, what helps to find only the useful renames.</param>
+internal sealed class RenameDetector(
+    GitRepository repository, RenameSettings settings, long maxHeldLength = 256 * 1024 * 1024, RenameHints? hints = null)
 {
     /// <summary>How many files with the same content are considered to find one with the same name.</summary>
     private const int MaxSameContents = 100;
@@ -57,6 +59,12 @@ internal sealed class RenameDetector(GitRepository repository, RenameSettings se
         if (_sources.Count > 0 && _destinations.Count > 0)
         {
             MatchSameContents(cancellationToken);
+            foreach (var destination in _destinations.Where(d => d.Source is not null))
+            {
+                hints?.Add(destination.Source!.File.Path, destination.File.Path);
+            }
+
+            _sources.RemoveAll(s => hints?.IsNeeded(s.File.Path) == false);
             if (_minimumScore < ContentFingerprint.MaxScore)
             {
                 MatchSimilarContents(cancellationToken);
@@ -175,22 +183,23 @@ internal sealed class RenameDetector(GitRepository repository, RenameSettings se
     }
 
     /// <summary>
-    /// Compares the files whose name was deleted from one directory and added to another one, if it is unique on both sides. This requires
-    /// a higher similarity, since what follows could find a better source.
+    /// Compares the files whose name was deleted from one directory and added to another one, if it is unique on both sides or if the new
+    /// directory can be guessed. This requires a higher similarity, since what follows could find a better source.
     /// </summary>
     private void MatchSameNames(CancellationToken cancellationToken)
     {
         var minimumScore = _minimumScore + ((ContentFingerprint.MaxScore - _minimumScore) / 2);
-        var sources = _sources.Where(s => !s.IsUsed).ToLookup(s => s.Name);
-        var destinations = _destinations.Where(d => d.Source is null).ToLookup(d => d.Name);
-        foreach (var group in sources)
+        var sources = _sources.Where(s => !s.IsUsed).ToList();
+        var destinations = _destinations.Where(d => d.Source is null).DistinctBy(d => d.File.Path).ToDictionary(d => d.File.Path);
+        var destinationsByName = destinations.Values.ToLookup(d => d.Name);
+        var sourceCounts = sources.CountBy(s => s.Name).ToDictionary();
+        foreach (var source in sources)
         {
-            if (group.Count() > 1 || destinations[group.Key].Take(2).ToList() is not [var destination])
+            if (FindDestination(source) is not { Source: null } destination)
             {
                 continue;
             }
 
-            var source = group.Single();
             if (CanCompare(source, destination, minimumScore))
             {
                 var score = ContentFingerprint.Compare(
@@ -200,6 +209,16 @@ internal sealed class RenameDetector(GitRepository repository, RenameSettings se
                     destination.SetSource(source, score);
                 }
             }
+        }
+
+        Destination? FindDestination(Source source)
+        {
+            if (sourceCounts[source.Name] == 1 && destinationsByName[source.Name].Take(2).ToList() is [var single])
+            {
+                return single;
+            }
+
+            return hints?.GuessNewPath(source.File.Path) is { } newPath && destinations.TryGetValue(newPath, out var destination) ? destination : null;
         }
     }
 

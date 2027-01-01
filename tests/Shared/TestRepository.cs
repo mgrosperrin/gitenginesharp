@@ -28,6 +28,12 @@ internal sealed class TestRepository : IDisposable
 
     public string Path { get; }
 
+    /// <summary>The version of Git, with its first two numbers.</summary>
+    public Version Version => Version.Parse(string.Join('.', Git("version").Split(' ')[2].Split('.').Take(2)));
+
+    /// <summary>Whether this version of Git compares lines again once the changes of the "histogram" algorithm have moved, as 2.54 does.</summary>
+    public bool ComparesMovedLines => Version >= new Version(2, 54);
+
     /// <summary>Runs Git and returns its output without the last line feed.</summary>
     public string Git(params string[] arguments) => Encoding.UTF8.GetString(Run([], arguments)).TrimEnd('\n');
 

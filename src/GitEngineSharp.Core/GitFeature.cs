@@ -61,6 +61,9 @@ public enum GitFeature
     /// </summary>
     WorkingTreeEncoding,
 
+    /// <summary>The setting "merge.renormalize", which converts the versions of a file before merging them.</summary>
+    MergeRenormalization,
+
     /// <summary>A setting of Git that changes how to exchange with a server, such as "http.proxy" or "remote.origin.mirror".</summary>
     TransferSetting,
 

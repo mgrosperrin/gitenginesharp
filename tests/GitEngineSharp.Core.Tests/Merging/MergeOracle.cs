@@ -11,6 +11,9 @@ internal sealed class MergeOracle(IReadOnlyList<(byte[] Base, byte[] Ours, byte[
 {
     private readonly TestRepository _repository = new();
 
+    /// <inheritdoc cref="TestRepository.ComparesMovedLines"/>
+    public bool ComparesMovedLines => _repository.ComparesMovedLines;
+
     /// <summary>The markers that give the same labels as this class gives to Git.</summary>
     public static GitConflictMarkers Markers { get; } = new() { OursLabel = "ours", BaseLabel = "base", TheirsLabel = "theirs" };
 
@@ -50,8 +53,8 @@ internal sealed class MergeOracle(IReadOnlyList<(byte[] Base, byte[] Ours, byte[
 
     /// <summary>
     /// Merges all the cases at once, each one as a file of two branches named "ours" and "theirs". Git does not look at the
-    /// lines of a file if only one side changed it, or if both have the same content. "git merge" does not compare contents
-    /// with the same algorithm as "git merge-file", so repeated lines can give another result.
+    /// lines of a file if only one side changed it, or if both have the same content. Contents are not compared with
+    /// the same algorithm as by "git merge-file": repeated lines can give another result.
     /// </summary>
     public (string BaseLabel, string[] Contents) MergeBranches(string style, params string[] strategyOptions)
     {

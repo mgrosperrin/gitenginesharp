@@ -45,6 +45,16 @@ public sealed record GitConflictMarkers
 
     = 7;
 
+    /// <summary>Replaces in a text what a label cannot contain. A path that comes from a repository can have a line break.</summary>
+    internal static string ToLabel(string text) => string.Create(text.Length, text, static (label, source) =>
+    {
+        source.CopyTo(label);
+        label.ReplaceAny(_forbiddenInLabels, '?');
+    });
+
+    /// <summary>Reduces a size that comes from a repository to the largest one that is possible.</summary>
+    internal static int LimitSize(long size) => (int)Math.Min(size, MaxSize);
+
     // A label with several lines could pass for a part of the file.
     private static string? CheckLabel(string? label) =>
         label is not null && label.AsSpan().ContainsAny(_forbiddenInLabels)

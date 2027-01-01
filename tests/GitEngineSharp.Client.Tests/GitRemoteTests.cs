@@ -314,6 +314,7 @@ public class GitRemoteTests
         Assert.Contains($"```csharp\n{GetRegion(source, "disk")}\n{GetRegion(source, "synchronize")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "status")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "commit")}\n```", readme, StringComparison.Ordinal);
+        Assert.Contains($"```csharp\n{GetRegion(source, "merge")}\n```", readme, StringComparison.Ordinal);
         using (var example = ReadmeExample.Connect("token"))
         {
             Assert.True(example.IsPushSupported);
@@ -344,6 +345,17 @@ public class GitRemoteTests
         await ReadmeExample.CommitAsync(local, origin, Cancellation);
         Assert.Equal("Describe the change", repository.Git("log", "-1", "--format=%s", "main"));
         await ReadmeExample.SwitchAsync(path, Cancellation);
+
+        // The other branch starts before the last commit.
+        repository.GitWithInput(
+            "commit refs/heads/topic\ncommitter A <a@x> 1700000000 +0000\ndata 1\nm\nfrom main~1\nM 100644 inline README.md\ndata 8\n# Topic\n\n"u8,
+            "fast-import", "--quiet");
+        await ReadmeExample.MergeAsync(remote, Cancellation);
+        Assert.Equal("Merge branch 'topic'", repository.Git("log", "-1", "--format=%s", "main"));
+        Assert.Equal(repository.Git("rev-parse", "topic"), repository.Git("rev-parse", "main^2"));
+        Assert.Equal("README.md\nnew.txt\nversion.txt", repository.Git("ls-tree", "-r", "--name-only", "main"));
+        Assert.Equal("# Topic", repository.Git("show", "main:README.md"));
+        repository.Git("fsck", "--strict", "main");
     }
 
     [Theory]

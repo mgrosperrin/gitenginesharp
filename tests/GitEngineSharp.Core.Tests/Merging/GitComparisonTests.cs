@@ -1,5 +1,6 @@
 using System.Buffers;
 using GitEngineSharp.Core.Tests.Diff;
+using GitEngineSharp.Diff;
 
 namespace GitEngineSharp.Core.Tests.Merging;
 
@@ -138,6 +139,20 @@ public class GitComparisonTests
         }
     }
 
+    [Fact]
+    public void Contents_with_repeated_lines_give_what_git_merge_writes()
+    {
+        var random = new RandomText(13);
+        var cases = Enumerable.Range(0, 1_500).Select(_ => random.CreateMergeOfLetters()).ToList();
+        using var oracle = new MergeOracle(cases);
+        var expected = oracle.ComparesMovedLines ? cases.Count : cases.Count * 98 / 100;
+
+        foreach (var style in Enum.GetValues<GitConflictStyle>())
+        {
+            Assert.InRange(CountSame(oracle, cases, style), expected, cases.Count);
+        }
+    }
+
     [Theory]
     [InlineData(GitWhitespaceOptions.IgnoreCarriageReturnAtEndOfLine, "ignore-cr-at-eol")]
     [InlineData(GitWhitespaceOptions.IgnoreAtEndOfLine, "ignore-space-at-eol")]
@@ -181,7 +196,7 @@ public class GitComparisonTests
             var ((@base, ours, theirs), content) = pair;
             return @base.AsSpan().SequenceEqual(ours) || @base.AsSpan().SequenceEqual(theirs) || ours.AsSpan().SequenceEqual(theirs)
                 || content == MergeOracle.Write(output => GitContentMerge
-                    .Merge(@base, ours, theirs, whitespace, CancellationToken)
+                    .Merge(@base, ours, theirs, whitespace, LineAlgorithm.Histogram, CancellationToken)
                     .WriteWithConflictMarkers(output, markers, CancellationToken));
         });
     }
