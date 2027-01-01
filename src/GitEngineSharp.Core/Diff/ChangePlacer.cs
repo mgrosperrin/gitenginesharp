@@ -46,92 +46,90 @@ internal sealed class ChangePlacer(int[] oldIds, int[] newIds, (LineSet Old, Lin
         return Combine(oldBlocks, newBlocks);
     }
 
-    /// <summary>Places the changed lines of one of the contents.</summary>
+    /// <summary>Places the changed lines of one of the contents, block by block from the start.</summary>
     private List<Block> Place(List<Block> blocks, int[] ids, LineSet? lines, List<Block> otherBlocks, CancellationToken cancellationToken)
     {
-        var others = otherBlocks.Select(b => b.KeptBefore).ToHashSet();
-        Indentation? indentation = null;
-        var placed = new List<Block>(blocks.Count);
-        for (var next = 0; next < blocks.Count;)
-        {
-            var current = blocks[next++];
-            int count;
-            int highest;
-            int? besideOther;
-            do
-            {
-                count = current.Count;
-                while (CanMoveUp(current))
-                {
-                    current = current.Move(-1);
-                    if (placed.Count > 0 && placed[^1].KeptBefore == current.KeptBefore)
-                    {
-                        current = placed[^1].Join(current);
-                        placed.RemoveAt(placed.Count - 1);
-                    }
-                }
-
-                highest = current.Start;
-                besideOther = others.Contains(current.KeptBefore) ? current.Start : null;
-                while (CanMoveDown(current))
-                {
-                    current = current.Move(1);
-                    if (next < blocks.Count && blocks[next].KeptBefore == current.KeptBefore)
-                    {
-                        current = current.Join(blocks[next++]);
-                    }
-
-                    besideOther = others.Contains(current.KeptBefore) ? current.Start : besideOther;
-                }
-            }
-            while (current.Count != count);
-
-            if (besideOther is { } start)
-            {
-                current = current.Move(start - current.Start);
-            }
-            else if (highest < current.Start && lines is not null)
-            {
-                indentation ??= new Indentation(lines, cancellationToken);
-                current = current.Move(ChooseMove(current, highest, indentation, cancellationToken));
-            }
-
-            placed.Add(current);
-        }
-
-        return placed;
-
-        bool CanMoveUp(Block block) => block.KeptBefore > 0 && AreSame(ids, block.Start - 1, block.End - 1, cancellationToken);
-
-        bool CanMoveDown(Block block) => block.End < ids.Length && AreSame(ids, block.Start, block.End, cancellationToken);
-    }
-
-    /// <summary>Whether two lines are the same, as long as the limit of moves is not reached.</summary>
-    private bool AreSame(int[] ids, int first, int second, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        return ids[first] == ids[second] && _remainingMoves-- > 0;
-    }
-
-    /// <summary>Returns the move whose limits are the best places to cut the text. In case of equality, the lowest place.</summary>
-    private static int ChooseMove(Block block, int highest, Indentation indentation, CancellationToken cancellationToken)
-    {
-        var best = 0;
-        var bestCost = (long.MaxValue, long.MaxValue);
-        for (var move = 0; move >= highest - block.Start; move--)
+        var indentation = new Lazy<Indentation?>(() => lines is null ? null : new Indentation(lines, cancellationToken));
+        var placed = new Stack<Block>(blocks.Count);
+        var following = new Stack<Block>(blocks.AsEnumerable().Reverse());
+        while (following.TryPop(out var block))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var first = indentation.GetCutCost(block.Start + move);
-            var second = indentation.GetCutCost(block.End + move);
-            var cost = (first.Width + second.Width, first.Style + second.Style);
-            if (cost.CompareTo(bestCost) < 0)
+            var places = FindPlaces(block, ids, placed, following);
+            if (places.MeetsPrevious)
             {
-                best = move;
-                bestCost = cost;
+                following.Push(placed.Pop().Join(block));
+            }
+            else if (places.MeetsNext)
+            {
+                following.Push(block.Move(places.Lowest).Join(following.Pop()));
+            }
+            else
+            {
+                placed.Push(block.Move(FindBesideOther(block, places, otherBlocks) ?? ChooseCut(block, places, indentation, cancellationToken)));
             }
         }
 
-        return best;
+        return [.. placed.Reverse()];
+    }
+
+    /// <summary>
+    /// Finds all the places that a block can take. To move by several lines, the lines that it leaves must be the same as those that it takes:
+    /// this is the number of lines that are the same from both of its limits.
+    /// </summary>
+    private Places FindPlaces(Block block, int[] ids, Stack<Block> placed, Stack<Block> following)
+    {
+        var before = placed.TryPeek(out var previous) ? block.KeptBefore - previous.KeptBefore : block.KeptBefore;
+        var after = following.TryPeek(out var next) ? next.KeptBefore - block.KeptBefore : ids.Length - block.End;
+        (before, after) = ((int)Math.Min(before, _remainingMoves), (int)Math.Min(after, _remainingMoves));
+
+        var up = 0;
+        while (up < before && ids[block.Start - up - 1] == ids[block.End - up - 1])
+        {
+            up++;
+        }
+
+        _remainingMoves -= up;
+        if (placed.Count > 0 && block.KeptBefore - up == previous.KeptBefore)
+        {
+            return new Places(-up, 0, MeetsPrevious: true, MeetsNext: false);
+        }
+
+        var down = ids.AsSpan(block.Start, after).CommonPrefixLength(ids.AsSpan(block.End, after));
+        _remainingMoves -= down;
+        return new Places(-up, down, MeetsPrevious: false, MeetsNext: following.Count > 0 && block.KeptBefore + down == next.KeptBefore);
+    }
+
+    /// <summary>Finds the lowest place that is next to lines that change in the other content.</summary>
+    /// <returns>The move that goes there, or null if there is none.</returns>
+    private static int? FindBesideOther(Block block, Places places, List<Block> otherBlocks)
+    {
+        // The first block that is too low.
+        var (start, end) = (0, otherBlocks.Count);
+        while (start < end)
+        {
+            var middle = (start + end) / 2;
+            (start, end) = otherBlocks[middle].KeptBefore <= block.KeptBefore + places.Lowest ? (middle + 1, end) : (start, middle);
+        }
+
+        return start > 0 && otherBlocks[start - 1].KeptBefore - block.KeptBefore is var move && move >= places.Highest ? move : null;
+    }
+
+    /// <summary>Finds the move whose limits are the best places to cut the text. In case of equality, or without a text, the lowest place.</summary>
+    private static int ChooseCut(Block block, Places places, Lazy<Indentation?> indentation, CancellationToken cancellationToken)
+    {
+        if (places.Highest == places.Lowest || indentation.Value is not { } text)
+        {
+            return places.Lowest;
+        }
+
+        return Enumerable.Range(places.Highest, places.Lowest - places.Highest + 1).Reverse().MinBy(move =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var first = text.GetCutCost(block.Start + move);
+            var second = text.GetCutCost(block.End + move);
+            return (first.Width + second.Width, first.Style + second.Style);
+        });
     }
 
     /// <summary>Puts together the removed and added lines that are at the same place.</summary>
@@ -169,4 +167,11 @@ internal sealed class ChangePlacer(int[] oldIds, int[] newIds, (LineSet Old, Lin
 
         public Block Join(Block next) => this with { Count = Count + next.Count };
     }
+
+    /// <summary>Where a block can go, as numbers of lines from its current place.</summary>
+    /// <param name="Highest">The move to the highest place, zero or negative.</param>
+    /// <param name="Lowest">The move to the lowest place, zero or positive.</param>
+    /// <param name="MeetsPrevious">Whether the block touches the previous one at the highest place.</param>
+    /// <param name="MeetsNext">Whether the block touches the next one at the lowest place. It is not looked for if it touches the previous one.</param>
+    private readonly record struct Places(int Highest, int Lowest, bool MeetsPrevious, bool MeetsNext);
 }
