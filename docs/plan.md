@@ -79,9 +79,12 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 | `working-tree-encoding` with an encoding that .NET lacks or converts differently from Git, such as SHIFT-JIS | Checkout, add, status of a file that may have changed | No | |
 | Active hook that the operation should trigger | Add, remove, commit, merge, rebase, checkout, reset, creation or deletion of a branch or a tag, fetch, push | **Yes** | Hook not run |
 | External diff or merge driver | Diff, merge, rebase | **Yes** | Built-in engine used |
-| Signature required but no signing function supplied | Commit, tag, rebase | **Yes** | Object created without a signature |
+| Signature required but no signing function supplied | Commit, tag, cherry-pick, revert, rebase | **Yes** | Object created without a signature |
 | Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading, merge, status, remove, commit, checkout | **Yes** | Original objects used |
 | `i18n.commitEncoding` other than UTF-8, or changes set aside by `git merge --autostash` | Commit | No | |
+| `i18n.commitEncoding` other than UTF-8, or a commit in an encoding that .NET lacks or converts differently from Git | Cherry-pick, revert | No | |
+| Settings `trailer.*`, or `core.commentChar` other than `#` | Cherry-pick with the line "(cherry picked from commit ...)" | No | |
+| `revert.reference=true`, if the application does not give the message | Revert | No | |
 | `notes.rewriteRef` | Amending a commit | No | |
 | Submodule whose files must be deleted | Remove, unless only the index changes | No | |
 | `merge.renormalize=true` | Merge | No | |
@@ -226,6 +229,14 @@ The [README](../README.md#what-works-today) shows it in full.
 - A result without conflict can be our version of a next merge. Its tree then has all that the repository lacks, so each step of a rebase stands alone. The result is not exposed as a repository: its other methods would write references to objects that do not exist on the disk.
 - Lines are compared and placed like Git 2.54 and later, which compares them again once the changes of the `histogram` algorithm have moved. Older versions rarely give another result.
 - Known differences with Git: a file is never lost when it follows a renamed directory, a directory with a dangerous name is not written, and the ID of the common ancestor in the markers always has 7 digits.
+
+### API for cherry-pick and revert
+
+- `GitRepository.CherryPick` and `Revert` merge with the parent of the commit, or with the commit itself, as the common ancestor. They give a commit with the same ID as Git, the conflicts, or nothing to change.
+- No branch moves and nothing is written, so no hook is run. The commit is pushed with the tree of its merge.
+- The author and the message are copied as bytes, after a conversion to UTF-8. The signature and the other headers are not kept.
+- After a conflict, `GitCommitReplay.CreateCommit` creates the commit from the tree that solves it.
+- Known differences with Git: short IDs in the markers always have 7 digits and at most 4,096 characters of the title, a commit after which the history is truncated is refused instead of being taken for a first commit. If both sides add a file that one of them has renamed, Git can commit conflict markers without reporting them: here, this is a conflict.
 
 ## 5. Security
 

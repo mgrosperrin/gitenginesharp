@@ -37,14 +37,17 @@ internal static class HeaderFormat
         return id;
     }
 
-    public static Encoding? FindEncoding(ReadOnlySpan<byte> headers)
+    public static Encoding? FindEncoding(ReadOnlySpan<byte> headers) => FindEncodingName(headers) is { } name ? GitText.GetEncoding(name) : null;
+
+    /// <summary>Finds the encoding that an object declares, or returns null if there is none: this is then UTF-8.</summary>
+    public static string? FindEncodingName(ReadOnlySpan<byte> headers)
     {
         while (!headers.IsEmpty)
         {
             var (name, value) = ReadHeader(ref headers);
             if (name.SequenceEqual("encoding"u8))
             {
-                return GitText.GetEncoding(Encoding.ASCII.GetString(value));
+                return Encoding.ASCII.GetString(value);
             }
         }
 
@@ -107,6 +110,8 @@ internal static class HeaderFormat
     {
         private readonly ReadOnlySpan<byte> _headers = headers;
         private readonly ReadOnlySpan<byte> _message = message;
+
+        public ReadOnlySpan<byte> Headers => _headers;
 
         public void Deconstruct(out ReadOnlySpan<byte> headers, out ReadOnlySpan<byte> message)
         {

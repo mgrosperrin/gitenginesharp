@@ -44,8 +44,6 @@ internal static class IndexChangeSupport
     /// <exception cref="GitException">The configuration is invalid.</exception>
     public static OperationSupport CheckCommit(DiskRepository repository, IReferenceStore references, bool amends)
     {
-        const string EncodingKey = "i18n.commitEncoding";
-        const string SignatureKey = "commit.gpgSign";
         const string NotesKey = "notes.rewriteRef";
         var configuration = repository.Configuration;
         var support = CheckRemoval(repository, references);
@@ -54,16 +52,7 @@ internal static class IndexChangeSupport
             HookFinder.Check(repository, hook, support);
         }
 
-        if (configuration.GetString(EncodingKey) is { Length: > 0 } encoding && !Conversion.WorkingTreeEncoding.IsUtf8(encoding))
-        {
-            support.Require(GitFeature.CommitSetting, $"the setting '{EncodingKey}'", "Use UTF-8, which is the default value.");
-        }
-
-        if (configuration.GetBoolean(SignatureKey) == true)
-        {
-            support.Require(GitFeature.RequiredSignature, $"the setting '{SignatureKey}'");
-        }
-
+        CheckCommitSettings(configuration, support);
         if (CommitState.FindAutostash(repository.Location) is { } autostash)
         {
             support.Require(GitFeature.CommitSetting, $"the file '{autostash}'", "'git commit' creates the commit, then brings these changes back.");
@@ -79,5 +68,24 @@ internal static class IndexChangeSupport
         }
 
         return support;
+    }
+
+    /// <summary>Examines the settings that change the content of any new commit.</summary>
+    /// <param name="configuration">The configuration of the repository.</param>
+    /// <param name="support">Receives the obstacles.</param>
+    /// <exception cref="GitException">The configuration is invalid.</exception>
+    public static void CheckCommitSettings(GitConfiguration configuration, OperationSupport support)
+    {
+        const string EncodingKey = "i18n.commitEncoding";
+        const string SignatureKey = "commit.gpgSign";
+        if (configuration.GetString(EncodingKey) is { Length: > 0 } encoding && !Conversion.WorkingTreeEncoding.IsUtf8(encoding))
+        {
+            support.Require(GitFeature.CommitSetting, $"the setting '{EncodingKey}'", "Use UTF-8, which is the default value.");
+        }
+
+        if (configuration.GetBoolean(SignatureKey) == true)
+        {
+            support.Require(GitFeature.RequiredSignature, $"the setting '{SignatureKey}'");
+        }
     }
 }

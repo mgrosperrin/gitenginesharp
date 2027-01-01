@@ -315,6 +315,7 @@ public class GitRemoteTests
         Assert.Contains($"```csharp\n{GetRegion(source, "status")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "commit")}\n```", readme, StringComparison.Ordinal);
         Assert.Contains($"```csharp\n{GetRegion(source, "merge")}\n```", readme, StringComparison.Ordinal);
+        Assert.Contains($"```csharp\n{GetRegion(source, "cherry-pick")}\n```", readme, StringComparison.Ordinal);
         using (var example = ReadmeExample.Connect("token"))
         {
             Assert.True(example.IsPushSupported);
@@ -355,7 +356,35 @@ public class GitRemoteTests
         Assert.Equal(repository.Git("rev-parse", "topic"), repository.Git("rev-parse", "main^2"));
         Assert.Equal("README.md\nnew.txt\nversion.txt", repository.Git("ls-tree", "-r", "--name-only", "main"));
         Assert.Equal("# Topic", repository.Git("show", "main:README.md"));
-        repository.Git("fsck", "--strict", "main");
+
+        repository.GitWithInput(
+            """
+            commit refs/heads/release
+            committer A <a@x> 1700000000 +0000
+            data 1
+            m
+            M 100644 inline old.txt
+            data 1
+            1
+            commit refs/heads/main
+            author B <b@x> 1600000000 +0200
+            committer A <a@x> 1700000000 +0000
+            data 4
+            Fix
+
+            from refs/heads/main^0
+            M 100644 inline fix.txt
+            data 1
+            2
+
+            """u8,
+            "fast-import", "--quiet");
+        await ReadmeExample.CherryPickAsync(remote, Cancellation);
+        Assert.Equal("fix.txt\nold.txt", repository.Git("ls-tree", "-r", "--name-only", "release"));
+        Assert.Equal(
+            $"B 1600000000 Ada\nFix\n\n(cherry picked from commit {repository.Git("rev-parse", "main")})",
+            repository.Git("log", "-1", "--format=%an %at %cn%n%B", "release").TrimEnd('\n'));
+        repository.Git("fsck", "--strict", "main", "release");
     }
 
     [Theory]

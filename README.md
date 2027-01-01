@@ -36,6 +36,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Comparison of two contents line by line, written as hunks that `git apply` accepts. The whitespace options of Git are available; as with Git, a patch made with them may not apply | Available |
 | Three-way merge of a content: conflicts as ranges of lines, markers in the styles `merge`, `diff3` and `zdiff3`, resolution with `ours`, `theirs`, `union` or your own choice | Available |
 | Merge of two commits in memory, with the tree and the conflicts of `git merge-tree --write-tree`: renamed files and directories, crossed histories, conflicts listed with their three versions | Available |
+| Commits cherry-picked and reverted in memory, with the same IDs as `git cherry-pick` and `git revert` | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
 
 This publishes a complete set of files to a branch without writing anything to disk. **Files of the branch that are not in the set are removed**, so use a branch that your application owns:
@@ -139,6 +140,26 @@ foreach (var conflict in merge.Conflicts)
 - The references are those of `git clone`: `refs/remotes/origin/main`, `refs/tags/v1` and so on. `FetchAsync` then retrieves only what is missing, and tells which references changed.
 - Everything received is checked before any reference changes. A truncated history is never hidden: see `IsShallow`.
 - The repository is held in memory. `MaxPackLength` limits what a server can send, 2 GB by default.
+
+This copies the last commit of `main` to the branch `release`, like `git cherry-pick -x`:
+
+```csharp
+var release = await remote.GetBranchAsync("release", cancellationToken);
+using var history = await remote.CloneAsync(new GitFetchOptions { Branches = ["main", "release"] }, cancellationToken);
+var fix = history.FindReference("refs/remotes/origin/main")!.TargetId!.Value;
+
+var options = new GitReplayOptions { Committer = new GitIdentity("Ada", "ada@example.com", DateTimeOffset.Now), RecordsOrigin = true };
+var picked = history.CherryPick(fix, release.CommitId!.Value, options, cancellationToken);
+if (picked.Commit is { } copy)
+{
+    var sent = await remote.PushAsync(copy, picked.Merge.Tree, release, cancellationToken);
+    Console.WriteLine(sent.Status);
+}
+```
+
+- `picked.Status` tells why there is no commit: conflicts, or nothing to change. Once the conflicts are solved, `CreateCommit` takes the tree, and gives the commit that Git would have created.
+- `Revert` undoes a commit in the same way. For a merge commit, `Mainline` tells with which parent to compare it.
+- The author, its date and the message are kept. The signature is not, since it would no longer be valid.
 
 This clones to the disk, then uses the server that the configuration of the repository names, like `git fetch` and `git push`. A `GitRemote` created from a URL does as `git fetch` and `git push` with a URL: `refs/remotes/` does not change unless you give `RemoteName`. To open an existing repository, use `GitRepository.Open` or `GitRepository.Find`:
 
