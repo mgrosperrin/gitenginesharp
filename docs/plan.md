@@ -247,7 +247,7 @@ The [README](../README.md#what-works-today) shows it in full.
 - `Squash` merges a branch into a single commit whose only parent is the target.
 - The number of commits is limited by `GitRebaseOptions`, and the created objects to 2 GB.
 - `rebase.autoSquash` only concerns `git rebase --interactive`, and `rebase.updateRefs` and `notes.rewriteRef` only references: they have no effect.
-- Known differences with Git, all with a changed list: if the first of several combined commits no longer changes anything, the next ones are not combined with the commit before it. If the combination changes nothing, it is left out instead of stopping. If the last one changes nothing, the message has no comments of Git. Comments are kept in a message that the caller gives.
+- Known differences with Git, all with a changed list: if the first of several combined commits no longer changes anything, the next ones are not combined with the commit before it. If the combination changes nothing, it is left out instead of stopping. If the last one no longer changes anything, its message is left out without the comments that Git then forgets in the message. Comments are kept in a message that the caller gives.
 - The attributes `diff` and `binary` are not read when commits are compared. A commit that is not recognized for this reason usually becomes empty, and is then left out.
 
 ## 5. Security

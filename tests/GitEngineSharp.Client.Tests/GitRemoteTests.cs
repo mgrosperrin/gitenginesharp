@@ -465,7 +465,7 @@ public class GitRemoteTests
         Assert.Equal("0\n2\n3\n4\n0\n6\n7\n8\n0", repository.Git("show", "topic:d/text.txt"));
         repository.Git("fsck", "--strict", "--full");
 
-        // Only what the rebase needs was sent: the former commits can disappear.
+        // The former commits can disappear: nothing that the new ones need is missing.
         repository.Git("reflog", "expire", "--expire=now", "--all");
         repository.Git("gc", "-q", "--prune=now");
         repository.Git("fsck", "--strict", "--full");

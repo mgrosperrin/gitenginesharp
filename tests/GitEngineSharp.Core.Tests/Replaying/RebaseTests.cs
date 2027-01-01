@@ -191,6 +191,9 @@ public sealed class RebaseTests : IDisposable
     public void Message_is_cleaned_after_a_conflict_like_git(string cleanup)
     {
         Git.Git("config", "commit.cleanup", cleanup);
+
+        // Without it, Git adds help for the editor, which would stay in the message.
+        Git.Git("config", "commit.status", "false");
         var ids = _sample.Create([new(Files("a=1")), new(Files("a=2"), 0), new(Files("a=3"), 0), new(Files("a=3;b=1"), 2)]);
         var tree = Repository.ReadCommit(ids[2], Cancellation).TreeId;
         var commit = ObjectId.Parse(Git.GitWithInput(
@@ -333,7 +336,7 @@ public sealed class RebaseTests : IDisposable
             var rebase = repository.Rebase(plan, Options, Cancellation);
             git.Git("checkout", "-q", "-f", "--detach", $"{ids[^1]}");
             git.Git("clean", "-q", "-ffdx");
-            var output = git.TryRun(arguments).Output;
+            git.TryRun(arguments);
             var isSame = true;
             while (!rebase.IsComplete)
             {
@@ -350,14 +353,15 @@ public sealed class RebaseTests : IDisposable
                 // The markers are kept as if they were the solution.
                 Assert.Equal(git.Git("rev-parse", "AUTO_MERGE"), $"{rebase.Merge!.TreeId}");
                 git.Git("read-tree", "--reset", "-u", $"{rebase.Merge.TreeId}");
-                output += git.TryRun("-c", "core.editor=true", "rebase", "--continue").Output;
+                git.TryRun("-c", "core.editor=true", "rebase", "--continue");
                 rebase = rebase.Continue(rebase.Merge.Tree, Cancellation);
             }
 
-            // When a commit of a changed plan becomes empty, Git combines the next one with the commit before it.
-            if (isSame && !(changesPlan && output.Contains("dropping", StringComparison.Ordinal)))
+            // When a commit of a changed plan becomes empty, Git combines the next one with the commit before it, or leaves its comments in the message.
+            var log = git.Git("log", "--format=raw");
+            if (isSame && !(changesPlan && (rebase.EmptiedIds.Count > 0 || log.Contains("# This is a combination", StringComparison.Ordinal))))
             {
-                Assert.Equal(git.Git("log", "--format=raw"), Describe(git, rebase));
+                Assert.Equal(log, Describe(git, rebase));
                 completed++;
             }
 

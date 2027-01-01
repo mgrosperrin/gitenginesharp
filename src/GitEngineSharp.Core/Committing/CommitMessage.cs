@@ -66,7 +66,7 @@ internal sealed class CommitMessage
     public string CleanCombination(string message) => RemoveSpaces(message, ToBytes(_marker));
 
     /// <summary>Gives the message of a commit that is replayed after a conflict, in the same form. Git then opens it in an editor.</summary>
-    public string CleanEdited(string message) => _isVerbatim ? message : RemoveSpaces(message, ToBytes(_isConfigured ? _comment : _marker));
+    public string CleanEdited(string message) => _isVerbatim ? (message.Length == 0 || message.EndsWith('\n') ? message : message + '\n') : RemoveSpaces(message, ToBytes(_isConfigured ? _comment : _marker));
 
     /// <summary>Gives the message that Git leaves in the file "COMMIT_EDITMSG": with its comments.</summary>
     public string CleanForEditor(string message) => _isVerbatim ? message : RemoveSpaces(message, null);
