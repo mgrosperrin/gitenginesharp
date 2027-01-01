@@ -20,6 +20,21 @@ public class GitTextDiffTests
     }
 
     [Fact]
+    public void Changes_stay_in_place_after_too_many_moves()
+    {
+        // Each time, the removed line can move by 4 lines up and by 5 lines down.
+        var placer = new ChangePlacer(new int[10], new int[9], text: null);
+        var change = new GitLineChange(4, 1, 4, 0);
+        Assert.Equal(new GitLineChange(9, 1, 9, 0), Assert.Single(placer.Place([change], TestContext.Current.CancellationToken)));
+        for (var i = 0; i < 100; i++)
+        {
+            placer.Place([change], TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(change, Assert.Single(placer.Place([change], TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
     public void Changes_are_ranges_of_lines()
     {
         var diff = Compare("a\nb\nc\nd\ne\nf\n", "a\nB\nC\nd\nx\ne\n");

@@ -514,19 +514,6 @@ public sealed partial class GitRepository : IDisposable
         return Open(path, options.RepositoryOptions, environment);
     }
 
-    private static bool IsSupported(Func<OperationSupport> check)
-    {
-        try
-        {
-            return check().IsSupported;
-        }
-        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
-        {
-            // The methods will give the same error.
-            return false;
-        }
-    }
-
     private OperationSupport CheckMerge()
     {
         var support = CheckHistory();

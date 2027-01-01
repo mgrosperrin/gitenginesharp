@@ -93,7 +93,7 @@ internal sealed class ChangePlacer(int[] oldIds, int[] newIds, (LineSet Old, Lin
     {
         var before = placed.TryPeek(out var previous) ? block.KeptBefore - previous.KeptBefore : block.KeptBefore;
         var after = following.TryPeek(out var next) ? next.KeptBefore - block.KeptBefore : ids.Length - block.End;
-        (before, after) = ((int)Math.Min(before, _remainingMoves), (int)Math.Min(after, _remainingMoves));
+        before = (int)Math.Min(before, _remainingMoves);
 
         var up = 0;
         while (up < before && ids[block.Start - up - 1] == ids[block.End - up - 1])
@@ -107,6 +107,7 @@ internal sealed class ChangePlacer(int[] oldIds, int[] newIds, (LineSet Old, Lin
             return new Places(-up, 0, MeetsPrevious: true, MeetsNext: false);
         }
 
+        after = (int)Math.Min(after, _remainingMoves);
         var down = ids.AsSpan(block.Start, after).CommonPrefixLength(ids.AsSpan(block.End, after));
         _remainingMoves -= down;
         return new Places(-up, down, MeetsPrevious: false, MeetsNext: following.Count > 0 && block.KeptBefore + down == next.KeptBefore);
