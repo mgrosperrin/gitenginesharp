@@ -24,7 +24,7 @@ internal sealed class HistogramMatcher
 
     private readonly int[] _old;
     private readonly int[] _new;
-    private readonly int _idCount;
+    private readonly bool[] _flags;
 
     // For the part being handled: the first place of each line in the old content, and how many times it is there.
     private readonly int[] _first;
@@ -35,13 +35,13 @@ internal sealed class HistogramMatcher
     private readonly List<GitLineChange> _changes = [];
     private long _remainingSteps;
 
-    private HistogramMatcher(int[] oldIds, int[] newIds, int idCount)
+    private HistogramMatcher(int[] oldIds, int[] newIds, bool[] flags)
     {
         _old = oldIds;
         _new = newIds;
-        _idCount = idCount;
-        _first = new int[idCount];
-        _counts = new int[idCount];
+        _flags = flags;
+        _first = new int[flags.Length];
+        _counts = new int[flags.Length];
         _following = new int[oldIds.Length];
         _remainingSteps = Math.Max(MinSteps, StepsPerLine * ((long)oldIds.Length + newIds.Length));
     }
@@ -49,11 +49,11 @@ internal sealed class HistogramMatcher
     /// <summary>Returns the changes in order. At least one common line separates two of them.</summary>
     /// <param name="oldIds">The old lines: the same number means the same content.</param>
     /// <param name="newIds">The new lines.</param>
-    /// <param name="idCount">A number that is greater than every ID.</param>
+    /// <param name="flags">A flag for each possible ID, all of them false. They are false again at the end, so that they can be used for other searches.</param>
     /// <param name="cancellationToken">Stops the search.</param>
-    public static List<GitLineChange> FindChanges(int[] oldIds, int[] newIds, int idCount, CancellationToken cancellationToken)
+    public static List<GitLineChange> FindChanges(int[] oldIds, int[] newIds, bool[] flags, CancellationToken cancellationToken)
     {
-        var matcher = new HistogramMatcher(oldIds, newIds, idCount);
+        var matcher = new HistogramMatcher(oldIds, newIds, flags);
         matcher.Run(cancellationToken);
         return matcher._changes;
     }
@@ -175,7 +175,7 @@ internal sealed class HistogramMatcher
     private void AddShortestChanges(GitLineChange part, CancellationToken cancellationToken)
     {
         var changes = LineMatcher.FindChanges(
-            _old.AsSpan(part.OldStart, part.OldCount), _new.AsSpan(part.NewStart, part.NewCount), _idCount, cancellationToken);
+            _old.AsSpan(part.OldStart, part.OldCount), _new.AsSpan(part.NewStart, part.NewCount), _flags, cancellationToken);
         foreach (var change in changes)
         {
             Add(change with { OldStart = part.OldStart + change.OldStart, NewStart = part.NewStart + change.NewStart });

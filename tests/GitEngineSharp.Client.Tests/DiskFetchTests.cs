@@ -452,7 +452,7 @@ public class DiskFetchTests(DiskFetchTests.Situation situation) : IClassFixture<
 
     /// <summary>Whether this version of Git creates "refs/remotes/origin/HEAD" during a fetch.</summary>
     private static bool CreatesRemoteHead(TestRepository git) =>
-        Version.Parse(string.Join('.', git.Git("version").Split(' ')[2].Split('.').Take(2))) >= new Version(2, 48);
+        git.Version >= new Version(2, 48);
 
     /// <summary>Creates the reference if this version of Git did not do it.</summary>
     private static void AddRemoteHead(TestRepository git, LocalRepository local)

@@ -168,9 +168,14 @@ public class GitTextDiffTests
 
         var expected = corpus.GetHunksFromGit("--histogram", "--no-indent-heuristic");
         var actual = pairs.Select(p => DiffCorpus.GetHunks(
-            GitTextDiff.Compare(p.Old, p.New, GitWhitespaceOptions.None, useIndentation: false, LineAlgorithm.Histogram, CancellationToken)));
+            GitTextDiff.Compare(p.Old, p.New, GitWhitespaceOptions.None, useIndentation: false, LineAlgorithm.Histogram, CancellationToken))).ToList();
 
-        Assert.Equal(expected, actual);
+        if (corpus.ComparesMovedLines)
+        {
+            Assert.Equal(expected, actual);
+        }
+
+        Assert.InRange(expected.Zip(actual).Count(p => p.First == p.Second), pairs.Count * 98 / 100, pairs.Count);
 
         // A line that is the only common one, and that is repeated about as much as what the algorithm accepts.
         static (byte[] Old, byte[] New) CreateFrequentLine(int count) => (
@@ -200,6 +205,22 @@ public class GitTextDiffTests
 
         Assert.NotEmpty(diff.Changes);
         Assert.InRange(allocated, 0, 200L * 2 * count);
+    }
+
+    [Fact]
+    public void Many_parts_without_rare_lines_take_bounded_memory()
+    {
+        // Each part between two unique lines has only a line that is too frequent in common.
+        var old = CreateParts("x\nx\nx\n");
+        var @new = CreateParts("x\nx\ny\n");
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        var diff = GitTextDiff.Compare(old, @new, GitWhitespaceOptions.None, useIndentation: false, LineAlgorithm.Histogram, CancellationToken);
+
+        Assert.NotEmpty(diff.Changes);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - allocatedBefore, 0, 200_000_000);
+
+        static byte[] CreateParts(string lines) => DiffCorpus.Latin1(string.Concat(Enumerable.Range(0, 3_000).Select(
+            i => $"start {i}\n{string.Concat(Enumerable.Range(0, 100).Select(j => $"{i} {j} {lines.Length + lines[^2]}\n"))}{string.Concat(Enumerable.Repeat(lines, 30))}")));
     }
 
     [Fact]

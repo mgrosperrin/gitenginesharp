@@ -11,6 +11,9 @@ internal sealed class MergeOracle(IReadOnlyList<(byte[] Base, byte[] Ours, byte[
 {
     private readonly TestRepository _repository = new();
 
+    /// <inheritdoc cref="TestRepository.ComparesMovedLines"/>
+    public bool ComparesMovedLines => _repository.ComparesMovedLines;
+
     /// <summary>The markers that give the same labels as this class gives to Git.</summary>
     public static GitConflictMarkers Markers { get; } = new() { OursLabel = "ours", BaseLabel = "base", TheirsLabel = "theirs" };
 

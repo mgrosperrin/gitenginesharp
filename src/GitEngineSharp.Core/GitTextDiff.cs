@@ -87,10 +87,12 @@ public sealed class GitTextDiff
         var numbering = new LineNumbering();
         var oldIds = numbering.GetIds(oldCompared, cancellationToken);
         var newIds = numbering.GetIds(newCompared, cancellationToken);
-        var changes = algorithm == LineAlgorithm.Histogram
-            ? HistogramMatcher.FindChanges(oldIds, newIds, numbering.Count, cancellationToken)
-            : LineMatcher.FindChanges(oldIds, newIds, numbering.Count, cancellationToken);
-        changes = new ChangePlacer(oldIds, newIds, useIndentation ? (oldLines, newLines) : null).Place(changes, cancellationToken);
+        var flags = new bool[numbering.Count];
+        var isHistogram = algorithm == LineAlgorithm.Histogram;
+        var changes = isHistogram
+            ? HistogramMatcher.FindChanges(oldIds, newIds, flags, cancellationToken)
+            : LineMatcher.FindChanges(oldIds, newIds, flags, cancellationToken);
+        changes = new ChangePlacer(oldIds, newIds, useIndentation ? (oldLines, newLines) : null, isHistogram ? flags : null).Place(changes, cancellationToken);
 
         var ignoresBlankLines = whitespace.HasFlag(GitWhitespaceOptions.IgnoreBlankLines);
         return new GitTextDiff(

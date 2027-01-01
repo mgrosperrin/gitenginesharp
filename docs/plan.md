@@ -223,6 +223,7 @@ The [README](../README.md#what-works-today) shows it in full.
 - A conflict is a **result**. The merged tree, the kinds of conflicts and the versions of each file are those of Git, which random histories check.
 - An option that is null takes the value of the configuration (`merge.*`, then `diff.*` where Git does so), then the default value of Git.
 - Nothing is written: the new objects are in a `GitTreeSnapshot`, ready for `GitRemote.PushAsync`.
+- Lines are compared and placed like Git 2.54 and later, which compares them again once the changes of the `histogram` algorithm have moved. Older versions rarely give another result.
 - Known differences with Git: a file is never lost when it follows a renamed directory, a directory with a dangerous name is not written, and the ID of the common ancestor in the markers always has 7 digits.
 
 ## 5. Security

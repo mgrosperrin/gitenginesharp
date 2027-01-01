@@ -9,6 +9,9 @@ namespace GitEngineSharp.Core.Tests.Diff;
 internal sealed class DiffCorpus : IDisposable
 {
     private readonly TestRepository _repository = new();
+
+    /// <inheritdoc cref="TestRepository.ComparesMovedLines"/>
+    public bool ComparesMovedLines => _repository.ComparesMovedLines;
     private readonly IReadOnlyList<(byte[] Old, byte[] New)> _pairs;
 
     public DiffCorpus(IReadOnlyList<(byte[] Old, byte[] New)> pairs)
