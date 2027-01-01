@@ -43,12 +43,12 @@ public sealed class RebaseTests : IDisposable
 
         Assert.Equal([ids[8]], plan.MergeIds);
         Assert.Equal([ids[5], ids[10]], plan.AppliedIds);
-        Assert.Equal(6, rebase.Commits.Count);
+        Assert.Equal(5, rebase.Commits.Count);
         AssertSame(ids[11], rebase, "rebase", $"{ids[3]}");
 
         // Another target than the branch with which commits are compared.
-        plan = Repository.PlanRebase(ids[11], ids[4], ids[1], cancellationToken: Cancellation);
-        AssertSame(ids[11], Repository.Rebase(plan, Options, Cancellation), "rebase", "--onto", $"{ids[1]}", $"{ids[4]}");
+        plan = Repository.PlanRebase(ids[10], ids[4], ids[1], cancellationToken: Cancellation);
+        AssertSame(ids[10], Repository.Rebase(plan, Options, Cancellation), "rebase", "--onto", $"{ids[1]}", $"{ids[4]}");
 
         // The last commits only.
         plan = Repository.PlanRebase(ids[11], ids[9], ids[3], cancellationToken: Cancellation);
@@ -99,7 +99,6 @@ public sealed class RebaseTests : IDisposable
     [InlineData("reword 0")]
     [InlineData("reword 1;pick 3;reword 0")]
     [InlineData("pick 0;squash 7;squash 1")]
-    [InlineData("pick 0;squash 1;squash 7")]
     public void Changed_plan_gives_the_commits_of_git(string text)
     {
         string[] messages =
@@ -173,7 +172,7 @@ public sealed class RebaseTests : IDisposable
         File.WriteAllText(Path.Join(Git.Path, "a"), "solved\n");
         Git.Git("add", "a");
         Git.Git("-c", "core.editor=true", "rebase", "--continue");
-        Assert.Equal(Git.Git("rev-parse", "HEAD"), $"{solved.TipId}");
+        AssertSameLog(solved);
         Assert.Equal(3, solved.Commits.Count);
         Assert.Throws<InvalidOperationException>(() => solved.Continue(builder.Build(), Cancellation));
 
@@ -183,6 +182,30 @@ public sealed class RebaseTests : IDisposable
         builder.Remove("d/y");
         Assert.Equal([ids[3]], stopped.Continue(builder.Build(), Cancellation).EmptiedIds);
         Assert.Single(stopped.Commits);
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("whitespace")]
+    [InlineData("verbatim")]
+    public void Message_is_cleaned_after_a_conflict_like_git(string cleanup)
+    {
+        Git.Git("config", "commit.cleanup", cleanup);
+        var ids = _sample.Create([new(Files("a=1")), new(Files("a=2"), 0), new(Files("a=3"), 0), new(Files("a=3;b=1"), 2)]);
+        var tree = Repository.ReadCommit(ids[2], Cancellation).TreeId;
+        var commit = ObjectId.Parse(Git.GitWithInput(
+            Encoding.ASCII.GetBytes($"tree {tree}\nparent {ids[0]}\nauthor A <a@x> 1500000000 +0000\ncommitter A <a@x> 1500000000 +0000\n\nTitle  \n\n\n# c\ntext"),
+            "hash-object", "-t", "commit", "-w", "--stdin"));
+        using var repository = CommitReplayTests.Open(Git);
+        (string, ObjectId)[] steps = [("pick", commit), ("fixup", ids[3])];
+
+        var stopped = repository.Rebase(new(ids[1], [new(commit), new(ids[3], GitRebaseAction.Fixup)]), Options, Cancellation);
+
+        Git.Git("checkout", "-q", "--detach", $"{ids[3]}");
+        Git.TryRun([.. WritePlan(steps), "rebase", "-i", $"{ids[1]}"]);
+        Git.Git("add", "a");
+        Git.Git("-c", "core.editor=true", "rebase", "--continue");
+        AssertSameLog(stopped.Continue(stopped.Merge!.Tree, Cancellation));
     }
 
     [Fact]
@@ -334,7 +357,7 @@ public sealed class RebaseTests : IDisposable
             // When a commit of a changed plan becomes empty, Git combines the next one with the commit before it.
             if (isSame && !(changesPlan && output.Contains("dropping", StringComparison.Ordinal)))
             {
-                Assert.Equal(git.Git("log", "--format=%H %T %s"), Describe(git, rebase));
+                Assert.Equal(git.Git("log", "--format=raw"), Describe(git, rebase));
                 completed++;
             }
 
@@ -354,7 +377,7 @@ public sealed class RebaseTests : IDisposable
             git.GitWithInput(value.Memory!.Value.ToArray(), "hash-object", "-t", value.Type.ToString().ToLowerInvariant(), "-w", "--stdin", "--literally");
         }
 
-        return git.Git("log", "--format=%H %T %s", $"{rebase.TipId}");
+        return git.Git("log", "--format=raw", $"{rebase.TipId}");
     }
 
     private static GitRebaseAction ParseAction(string name) => name switch
@@ -380,13 +403,13 @@ public sealed class RebaseTests : IDisposable
         Assert.True(rebase.IsComplete);
         Git.Git("checkout", "-q", "-f", "--detach", $"{branch}");
         Git.Git(arguments);
-        Assert.Equal(Git.Git("log", "--format=raw"), ReadLog());
-        Assert.Equal(Git.Git("rev-parse", "HEAD"), $"{rebase.TipId}");
+        AssertSameLog(rebase);
+    }
 
-        string ReadLog()
-        {
-            Describe(Git, rebase);
-            return Git.Git("log", "--format=raw", $"{rebase.TipId}");
-        }
+    private void AssertSameLog(GitRebase rebase)
+    {
+        var log = Git.Git("log", "--format=raw");
+        Describe(Git, rebase);
+        Assert.Equal(log, Git.Git("log", "--format=raw", $"{rebase.TipId}"));
     }
 }

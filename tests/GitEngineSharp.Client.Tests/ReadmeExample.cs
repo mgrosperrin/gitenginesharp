@@ -176,4 +176,23 @@ internal static class ReadmeExample
 
         // </cherry-pick>
     }
+
+    public static async Task RebaseAsync(GitRemote remote, CancellationToken cancellationToken)
+    {
+        // <rebase>
+        var topic = await remote.GetBranchAsync("topic", cancellationToken);
+        using var history = await remote.CloneAsync(new GitFetchOptions { Branches = ["main", "topic"] }, cancellationToken);
+        var main = history.FindReference("refs/remotes/origin/main")!.TargetId!.Value;
+
+        var plan = history.PlanRebase(topic.CommitId!.Value, main, cancellationToken: cancellationToken);
+        var options = new GitRebaseOptions { Committer = new GitIdentity("Ada", "ada@example.com", DateTimeOffset.Now) };
+        var rebase = history.Rebase(plan, options, cancellationToken);
+        if (rebase.IsComplete)
+        {
+            var sent = await remote.ForcePushAsync(rebase, topic, cancellationToken);
+            Console.WriteLine(sent.Status);
+        }
+
+        // </rebase>
+    }
 }

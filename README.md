@@ -37,6 +37,7 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Three-way merge of a content: conflicts as ranges of lines, markers in the styles `merge`, `diff3` and `zdiff3`, resolution with `ours`, `theirs`, `union` or your own choice | Available |
 | Merge of two commits in memory, with the tree and the conflicts of `git merge-tree --write-tree`: renamed files and directories, crossed histories, conflicts listed with their three versions | Available |
 | Commits cherry-picked and reverted in memory, with the same IDs as `git cherry-pick` and `git revert` | Available |
+| Rebase in memory, with the same IDs as `git rebase`: commits reordered, reworded, combined or left out, conflicts solved one after the other. Branch squashed into one commit | Available |
 | Everything else in the [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) | To come |
 
 This publishes a complete set of files to a branch without writing anything to disk. **Files of the branch that are not in the set are removed**, so use a branch that your application owns:
@@ -160,6 +161,28 @@ if (picked.Commit is { } copy)
 - `picked.Status` tells why there is no commit: conflicts, or nothing to change. Once the conflicts are solved, `CreateCommit` takes the tree, and gives the commit that Git would have created.
 - `Revert` undoes a commit in the same way. For a merge commit, `Mainline` tells with which parent to compare it.
 - The author, its date and the message are kept. The signature is not, since it would no longer be valid.
+
+This rebases the branch of a pull request onto `main`, and replaces it on the server unless someone else has changed it in the meantime, like `git rebase` and `git push --force-with-lease`:
+
+```csharp
+var topic = await remote.GetBranchAsync("topic", cancellationToken);
+using var history = await remote.CloneAsync(new GitFetchOptions { Branches = ["main", "topic"] }, cancellationToken);
+var main = history.FindReference("refs/remotes/origin/main")!.TargetId!.Value;
+
+var plan = history.PlanRebase(topic.CommitId!.Value, main, cancellationToken: cancellationToken);
+var options = new GitRebaseOptions { Committer = new GitIdentity("Ada", "ada@example.com", DateTimeOffset.Now) };
+var rebase = history.Rebase(plan, options, cancellationToken);
+if (rebase.IsComplete)
+{
+    var sent = await remote.ForcePushAsync(rebase, topic, cancellationToken);
+    Console.WriteLine(sent.Status);
+}
+```
+
+- `plan.Steps` can be changed first: remove or reorder commits, give another `Message`, or combine a commit with the previous one with `GitRebaseAction.Squash` or `Fixup`.
+- `plan.AppliedIds` and `plan.MergeIds` tell which commits were left out: those whose changes `main` already has, and the merges.
+- After a conflict, `rebase.StoppedStep` and `rebase.Merge` tell where it is. `GitTreeBuilder.FromMerge` prepares the tree without the conflicts, and `rebase.Continue` takes it.
+- `Squash` makes a single commit from the whole branch, like "squash and merge" on a server.
 
 This clones to the disk, then uses the server that the configuration of the repository names, like `git fetch` and `git push`. A `GitRemote` created from a URL does as `git fetch` and `git push` with a URL: `refs/remotes/` does not change unless you give `RemoteName`. To open an existing repository, use `GitRepository.Open` or `GitRepository.Find`:
 

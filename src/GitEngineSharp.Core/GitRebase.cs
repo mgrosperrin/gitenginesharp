@@ -50,7 +50,10 @@ public sealed class GitRebase
     /// <param name="tree">The tree without the conflicts, usually made with <see cref="GitTreeBuilder.FromMerge"/>.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The new result. This one does not change: it can be used again with another tree.</returns>
-    /// <remarks>Git also removes the lines of the message that start with "#". They are kept here, unless messages are combined.</remarks>
+    /// <remarks>
+    /// As when Git opens the message in an editor, its superfluous spaces and its lines that start with "#" are removed, unless "commit.cleanup" says
+    /// otherwise. <see cref="GitRebaseStep.Message"/> keeps them.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">The rebase is complete.</exception>
     /// <exception cref="ArgumentException">The tree uses another hash algorithm, or has a file that was added as a stream.</exception>
     /// <exception cref="GitException">As for <see cref="GitRepository.Rebase"/>.</exception>

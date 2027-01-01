@@ -385,6 +385,102 @@ public class GitRemoteTests
             $"B 1600000000 Ada\nFix\n\n(cherry picked from commit {repository.Git("rev-parse", "main")})",
             repository.Git("log", "-1", "--format=%an %at %cn%n%B", "release").TrimEnd('\n'));
         repository.Git("fsck", "--strict", "main", "release");
+
+        // Two commits change the same file: the server must also receive the first merged version.
+        repository.GitWithInput(
+            """
+            reset refs/heads/topic
+            commit refs/heads/topic
+            committer A <a@x> 1700000000 +0000
+            data 1
+            0
+            M 100644 inline d/text.txt
+            data 18
+            1
+            2
+            3
+            4
+            5
+            6
+            7
+            8
+            9
+
+            commit refs/heads/main
+            committer A <a@x> 1700000000 +0000
+            data 1
+            a
+            from refs/heads/topic
+            M 100644 inline d/text.txt
+            data 18
+            0
+            2
+            3
+            4
+            5
+            6
+            7
+            8
+            9
+
+            commit refs/heads/topic
+            committer A <a@x> 1700000000 +0000
+            data 1
+            b
+            M 100644 inline d/text.txt
+            data 18
+            1
+            2
+            3
+            4
+            0
+            6
+            7
+            8
+            9
+
+            commit refs/heads/topic
+            committer A <a@x> 1700000000 +0000
+            data 1
+            c
+            M 100644 inline d/text.txt
+            data 18
+            1
+            2
+            3
+            4
+            0
+            6
+            7
+            8
+            0
+
+            """u8,
+            "fast-import", "--quiet", "--force");
+        var late = await remote.GetBranchAsync("topic", Cancellation);
+        using var clone = await remote.CloneAsync(new GitFetchOptions { Branches = ["main", "topic"] }, Cancellation);
+        await ReadmeExample.RebaseAsync(remote, Cancellation);
+        Assert.Equal("c\nb\na\n0", repository.Git("log", "--format=%s", "topic"));
+        Assert.Equal("0\n2\n3\n4\n0\n6\n7\n8\n9", repository.Git("show", "topic~1:d/text.txt"));
+        Assert.Equal("0\n2\n3\n4\n0\n6\n7\n8\n0", repository.Git("show", "topic:d/text.txt"));
+        repository.Git("fsck", "--strict", "--full");
+
+        // Only what the rebase needs was sent: the former commits can disappear.
+        repository.Git("reflog", "expire", "--expire=now", "--all");
+        repository.Git("gc", "-q", "--prune=now");
+        repository.Git("fsck", "--strict", "--full");
+
+        // The branch has changed since it was read.
+        var target = clone.FindReference("refs/remotes/origin/main")!.TargetId!.Value;
+        var options = new GitRebaseOptions { Committer = new GitIdentity("A", "a@x", DateTimeOffset.UnixEpoch) };
+        var rebase = clone.Rebase(clone.PlanRebase(late.CommitId!.Value, target, cancellationToken: Cancellation), options, Cancellation);
+        Assert.Equal(GitPushStatus.ReferenceMoved, (await remote.ForcePushAsync(rebase, late, Cancellation)).Status);
+
+        // A rebase with conflicts cannot be sent.
+        var first = clone.ReadCommit(target, Cancellation).ParentIds[0];
+        var stopped = clone.Rebase(new GitRebasePlan(target, [new(first)]), options, Cancellation);
+        Assert.False(stopped.IsComplete);
+        await Assert.ThrowsAsync<ArgumentException>(() => remote.ForcePushAsync(stopped, late, Cancellation));
     }
 
     [Theory]

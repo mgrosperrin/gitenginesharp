@@ -57,13 +57,16 @@ internal sealed class CommitMessage
     /// <param name="hasNewLine">Whether a line was added.</param>
     public string CleanCopy(string message, bool hasNewLine) => _isVerbatim || !(_isConfigured || hasNewLine)
         ? message
-        : RemoveSpaces(message, _comment is null ? null : Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(_comment)));
+        : RemoveSpaces(message, ToBytes(_comment));
 
     /// <summary>
     /// Gives the message of several commits that are combined, in which each character stands for one byte. Git always removes the lines that are
     /// comments, whatever "commit.cleanup" says.
     /// </summary>
-    public string CleanCombination(string message) => RemoveSpaces(message, _marker is null ? null : Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(_marker)));
+    public string CleanCombination(string message) => RemoveSpaces(message, ToBytes(_marker));
+
+    /// <summary>Gives the message of a commit that is replayed after a conflict, in the same form. Git then opens it in an editor.</summary>
+    public string CleanEdited(string message) => _isVerbatim ? message : RemoveSpaces(message, ToBytes(_isConfigured ? _comment : _marker));
 
     /// <summary>Gives the message that Git leaves in the file "COMMIT_EDITMSG": with its comments.</summary>
     public string CleanForEditor(string message) => _isVerbatim ? message : RemoveSpaces(message, null);
@@ -101,6 +104,8 @@ internal sealed class CommitMessage
 
         return result.ToString();
     }
+
+    private static string? ToBytes(string? text) => text is null ? null : Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text));
 
     private static string? ReadMarker(GitConfiguration configuration)
     {

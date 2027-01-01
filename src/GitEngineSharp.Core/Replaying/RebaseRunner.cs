@@ -118,7 +118,7 @@ internal sealed class RebaseRunner
         var created = TreeObjects.FindUsed(tree.Root, [.. tree.Objects, .. merge.Tree.Objects, .. _tree.Objects], cancellationToken);
         var next = new RebaseRunner(this);
         var step = _steps[_next];
-        next.Apply(step, new SourceCommit(ReadCommit(step, cancellationToken)), new GitTreeSnapshot(tree.Root, created, isUnchanged: false), cancellationToken);
+        next.Apply(step, new SourceCommit(ReadCommit(step, cancellationToken)), CreateSnapshot(tree.Root, created), cancellationToken, isResolved: true);
         return next.Run(cancellationToken);
     }
 
@@ -127,9 +127,9 @@ internal sealed class RebaseRunner
 
     private bool HasTipAsParent(GitCommit commit) => commit.ParentIds.Count == 1 && commit.ParentIds[0] == TipId;
 
-    private static GitTreeSnapshot CreateSnapshot(GitTree tree) => new(tree, [], isUnchanged: false);
+    private static GitTreeSnapshot CreateSnapshot(GitTree root, IReadOnlyCollection<ObjectSource> created) => new(root, created, isUnchanged: false);
 
-    private void Apply(GitRebaseStep step, SourceCommit source, GitTreeSnapshot tree, CancellationToken cancellationToken)
+    private void Apply(GitRebaseStep step, SourceCommit source, GitTreeSnapshot tree, CancellationToken cancellationToken, bool isResolved = false)
     {
         var commit = source.Commit;
         var isEmpty = commit.TreeId == (commit.ParentIds.Count == 0
@@ -152,6 +152,11 @@ internal sealed class RebaseRunner
         else
         {
             _current = _current!.Add(source, step, _messages, hasEffect: isEmpty || tree.Id != _tree.Id);
+        }
+
+        if (isResolved && step.Message is null && _current.Messages is [var single])
+        {
+            _current = _current with { Messages = [_messages.CleanEdited(single)] };
         }
 
         _tree = tree;
@@ -196,6 +201,6 @@ internal sealed class RebaseRunner
 
     private GitTreeSnapshot ReadTree(GitCommit commit, CancellationToken cancellationToken) =>
         _repository.FindTree(commit.Id, cancellationToken) is { } id
-            ? CreateSnapshot(_repository.ReadTree(id, cancellationToken))
-            : CreateSnapshot(GitTree.Create([], _repository.HashAlgorithm));
+            ? CreateSnapshot(_repository.ReadTree(id, cancellationToken), [])
+            : CreateSnapshot(GitTree.Create([], _repository.HashAlgorithm), []);
 }
