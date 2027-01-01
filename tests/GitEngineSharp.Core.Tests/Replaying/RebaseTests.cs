@@ -192,7 +192,7 @@ public sealed class RebaseTests : IDisposable
     {
         Git.Git("config", "commit.cleanup", cleanup);
 
-        // Without it, Git adds help for the editor, which would stay in the message.
+        // Git adds help for the editor, and recent versions the list of conflicts: they would stay in the message.
         Git.Git("config", "commit.status", "false");
         var ids = _sample.Create([new(Files("a=1")), new(Files("a=2"), 0), new(Files("a=3"), 0), new(Files("a=3;b=1"), 2)]);
         var tree = Repository.ReadCommit(ids[2], Cancellation).TreeId;
@@ -207,7 +207,7 @@ public sealed class RebaseTests : IDisposable
         Git.Git("checkout", "-q", "--detach", $"{ids[3]}");
         Git.TryRun([.. WritePlan(steps), "rebase", "-i", $"{ids[1]}"]);
         Git.Git("add", "a");
-        Git.Git("-c", "core.editor=true", "rebase", "--continue");
+        Git.Git("-c", "core.editor=sed -i.old '/^# Conflicts:/,$d'", "rebase", "--continue");
         AssertSameLog(stopped.Continue(stopped.Merge!.Tree, Cancellation));
     }
 
@@ -336,7 +336,7 @@ public sealed class RebaseTests : IDisposable
             var rebase = repository.Rebase(plan, Options, Cancellation);
             git.Git("checkout", "-q", "-f", "--detach", $"{ids[^1]}");
             git.Git("clean", "-q", "-ffdx");
-            git.TryRun(arguments);
+            var output = RunAll(git, arguments);
             var isSame = true;
             while (!rebase.IsComplete)
             {
@@ -353,13 +353,13 @@ public sealed class RebaseTests : IDisposable
                 // The markers are kept as if they were the solution.
                 Assert.Equal(git.Git("rev-parse", "AUTO_MERGE"), $"{rebase.Merge!.TreeId}");
                 git.Git("read-tree", "--reset", "-u", $"{rebase.Merge.TreeId}");
-                git.TryRun("-c", "core.editor=true", "rebase", "--continue");
+                output += RunAll(git, "-c", "core.editor=true", "rebase", "--continue");
                 rebase = rebase.Continue(rebase.Merge.Tree, Cancellation);
             }
 
             // When a commit of a changed plan becomes empty, Git combines the next one with the commit before it, or leaves its comments in the message.
             var log = git.Git("log", "--format=raw");
-            if (isSame && !(changesPlan && (rebase.EmptiedIds.Count > 0 || log.Contains("# This is a combination", StringComparison.Ordinal))))
+            if (isSame && !(changesPlan && (output.Contains("dropping ", StringComparison.Ordinal) || log.Contains("# This is a combination", StringComparison.Ordinal))))
             {
                 Assert.Equal(log, Describe(git, rebase));
                 completed++;
@@ -374,6 +374,11 @@ public sealed class RebaseTests : IDisposable
 
     public void Dispose() => _sample.Dispose();
 
+    /// <summary>Runs a command that can fail, and also gives its error output.</summary>
+    private static string RunAll(TestRepository git, params string[] arguments) =>
+        git.TryRun(["-c", "alias.run=!f() { git \"$@\" 2>&1; }; f", "run", .. arguments]).Output;
+
+    /// <summary>Gives the new commits to Git, which then lists them.</summary>
     private static string Describe(TestRepository git, GitRebase rebase)
     {
         foreach (var value in rebase.Objects)
