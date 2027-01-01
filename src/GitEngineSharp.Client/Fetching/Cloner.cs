@@ -54,7 +54,7 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
     /// <param name="options">How to create it.</param>
     /// <param name="environment">What the environment variables say.</param>
     /// <param name="url">The URL of the server, without credentials.</param>
-    /// <param name="check">Checks that the new repository, whose configuration can come from a template, allows a fetch.</param>
+    /// <param name="check">Checks that the new repository, whose configuration can come from a template, allows the clone.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     public async ValueTask<GitRepository> CloneToDiskAsync(
         NewDirectory directory,
@@ -118,6 +118,11 @@ internal sealed class Cloner(FetchSession session, FetchSettings settings)
             }
 
             references.Update(updates, CancellationToken.None);
+            if (!options.IsBare && !options.WithoutFiles)
+            {
+                await Task.Run(() => repository.WriteFirstFiles(options.OnWarning, cancellationToken), cancellationToken).ConfigureAwait(false);
+            }
+
             return repository;
         }
         catch

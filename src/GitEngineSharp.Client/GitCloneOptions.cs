@@ -10,10 +10,15 @@ public sealed record GitCloneOptions
     public bool IsBare { get; init; }
 
     /// <summary>
-    /// Whether to leave the working directory empty, like "git clone --no-checkout". Writing the files is not supported yet: this is
-    /// required unless <see cref="IsBare"/> is true.
+    /// Whether to leave the working directory empty, like "git clone --no-checkout".
+    /// <see cref="GitRepository.SwitchAsync(string, GitSwitchOptions?, CancellationToken)"/> with the current branch then writes the files.
     /// </summary>
     public bool WithoutFiles { get; init; }
+
+    /// <summary>
+    /// Receives what Git would also report about the files without failing: see <see cref="GitCheckoutResult.Warnings"/>. Null to ignore it.
+    /// </summary>
+    public Action<string>? OnWarning { get; init; }
 
     /// <summary>What to retrieve, or null for all the branches and tags, with all their history.</summary>
     public GitFetchOptions? Fetch { get; init; }

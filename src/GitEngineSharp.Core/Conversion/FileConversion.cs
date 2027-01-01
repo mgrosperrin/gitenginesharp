@@ -54,6 +54,14 @@ internal sealed class FileConversion
         }
     }
 
+    /// <summary>
+    /// Whether Git converts the file piece by piece during a checkout, and not as a whole. The attribute "ident" then has other rules.
+    /// </summary>
+    private bool IsStreamed =>
+        _encodingName is null
+        && TextRule is not (TextRule.Auto or TextRule.AutoCrlf)
+        && !(TextRule == TextRule.Unspecified && _settings.AutomaticCrlf == AutomaticCrlf.On);
+
     /// <summary>What the attributes say about line endings, without the configuration.</summary>
     public TextRule TextRule { get; }
 
@@ -130,7 +138,7 @@ internal sealed class FileConversion
         }
     }
 
-    /// <summary>Converts what Git stores to the content of the working tree.</summary>
+    /// <summary>Converts what Git stores to the content of the working tree, like "git cat-file --filters".</summary>
     /// <param name="content">The content of the blob.</param>
     /// <param name="id">The ID of the blob.</param>
     /// <param name="warn">
@@ -139,7 +147,15 @@ internal sealed class FileConversion
     /// </param>
     /// <returns>The new content, or the same one if nothing changes.</returns>
     /// <exception cref="GitFeatureNotSupportedException">The file needs a filter, or an encoding that is not available.</exception>
-    public ReadOnlyMemory<byte> ToWorkingTree(ReadOnlyMemory<byte> content, ObjectId id, Action<string> warn)
+    public ReadOnlyMemory<byte> ToWorkingTree(ReadOnlyMemory<byte> content, ObjectId id, Action<string> warn) =>
+        ToWorkingTree(content, id, isStreamed: false, warn);
+
+    /// <summary>Converts what Git stores to the content of the working tree, like "git checkout".</summary>
+    /// <inheritdoc cref="ToWorkingTree(ReadOnlyMemory{byte}, ObjectId, Action{string})"/>
+    public ReadOnlyMemory<byte> CheckOut(ReadOnlyMemory<byte> content, ObjectId id, Action<string> warn) =>
+        ToWorkingTree(content, id, IsStreamed, warn);
+
+    private ReadOnlyMemory<byte> ToWorkingTree(ReadOnlyMemory<byte> content, ObjectId id, bool isStreamed, Action<string> warn)
     {
         var support = new OperationSupport(_options);
         CheckCheckout(support);
@@ -149,7 +165,9 @@ internal sealed class FileConversion
             return content;
         }
 
-        content = _hasIdent ? IdentKeyword.ToWorkingTree(content, id) : content;
+        content = !_hasIdent ? content
+            : isStreamed ? IdentKeyword.CheckOut(content, id)
+            : IdentKeyword.ToWorkingTree(content, id);
         content = _lineEndings?.ToWorkingTree(content) ?? content;
         if (_encoding is null)
         {

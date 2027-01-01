@@ -22,7 +22,7 @@ internal static class FileNames
         }
         catch (DecoderFallbackException e)
         {
-            throw new IOException($"The file '{UntrustedText.Neutralize(path.ToString())}' cannot be read: its path is not valid UTF-8.", e);
+            throw new IOException($"The file '{UntrustedText.Neutralize(path.ToString())}' cannot be used: its path is not valid UTF-8.", e);
         }
 
         // Windows would silently designate something else, such as a device.
@@ -50,6 +50,21 @@ internal static class FileNames
 
         IOException CreateInvalid(Exception? inner) =>
             new($"The name of the file '{UntrustedText.Neutralize(name)}' in '{UntrustedText.Neutralize(directory)}' is not valid Unicode.", inner);
+    }
+
+    /// <summary>
+    /// Whether the usual file systems can contain a path, as far as its length is concerned. A hostile repository must not be able to interrupt
+    /// a checkout in the middle with a name that is too long.
+    /// </summary>
+    /// <param name="root">The directory of the working tree.</param>
+    /// <param name="path">The path that Git stores.</param>
+    public static bool HasPossibleLength(string root, GitPath path)
+    {
+        const int MaxName = 255;
+        var (maxPath, isCountedInBytes) = OperatingSystem.IsWindows() ? (32_000, false) : OperatingSystem.IsMacOS() ? (1_023, false) : (4_095, true);
+        var text = path.ToString();
+        return Encoding.UTF8.GetByteCount(root) + 1 + path.Bytes.Length <= maxPath
+            && text.Split('/').All(n => (isCountedInBytes ? Encoding.UTF8.GetByteCount(n) : n.Length) <= MaxName);
     }
 
     private static bool IsPossibleOnWindows(string name) =>

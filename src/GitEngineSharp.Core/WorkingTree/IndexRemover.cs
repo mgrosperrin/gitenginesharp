@@ -102,6 +102,24 @@ internal sealed class IndexRemover
         }
     }
 
+    private bool ExistsBehindLink(GitPath path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return Path.Exists(_files.GetFullPath(path));
+        }
+
+        for (var directory = path.GetDirectory(); !directory.IsEmpty; directory = directory.GetDirectory())
+        {
+            if (_files.Read(directory)?.Mode == GitFileMode.SymbolicLink)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private void CheckChanges(List<IndexEntry> entries, CancellationToken cancellationToken)
     {
         var headTreeId = _repository.Head.TargetId is { } id ? _repository.ReadCommit(id, cancellationToken).TreeId : default(ObjectId?);
@@ -113,9 +131,10 @@ internal sealed class IndexRemover
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // As in Git, nothing more is lost if the file no longer exists. A file behind a link is a change: it is not that of the repository.
+            // As in Git, nothing more is lost if the file no longer exists. A file behind a link is a change, as it is not that of the repository.
+            // On Windows, so is one that would not exist there: a link of a hostile repository can designate a server, and is not followed.
             var file = _files.Read(entry.Path);
-            if (file is null ? !Path.Exists(_files.GetFullPath(entry.Path)) : file.Value.Mode == GitFileMode.Directory && entry.Mode != GitFileMode.Submodule)
+            if (file is null ? !ExistsBehindLink(entry.Path) : file.Value.Mode == GitFileMode.Directory && entry.Mode != GitFileMode.Submodule)
             {
                 continue;
             }

@@ -216,7 +216,9 @@ internal sealed class ReferenceTransaction(DiskRepository repository, DiskRefere
             throw new ReferenceChangedException($"The reference '{Show(change.Name)}' designates {change.OldId?.ToString() ?? "nothing"} instead of {expected}.");
         }
 
-        if (change.IsDeletion || value == change.NewValue)
+        // As in Git, "HEAD" can move from a branch to the same one: only its log changes.
+        var isLogged = isSymbolicUpdate && change.Message is not null;
+        if (change.IsDeletion || (value == change.NewValue && !isLogged))
         {
             return;
         }
@@ -232,7 +234,7 @@ internal sealed class ReferenceTransaction(DiskRepository repository, DiskRefere
         }
 
         WriteLock(change);
-        if (!isSymbolicUpdate || change.Message is not null)
+        if (!isSymbolicUpdate || isLogged)
         {
             PrepareLog(change);
         }

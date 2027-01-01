@@ -76,7 +76,7 @@ internal static class ReadmeExample
     public static async Task CloneToDiskAsync(GitRemote remote, string path, string token, CancellationToken cancellationToken)
     {
         // <disk>
-        using var local = await remote.CloneAsync(path, new GitCloneOptions { WithoutFiles = true }, cancellationToken);
+        using var local = await remote.CloneAsync(path, cancellationToken: cancellationToken);
         using var origin = GitRemote.Open(local, "origin", GitCredentials.Basic("ada", token));
         // </disk>
     }
@@ -94,6 +94,17 @@ internal static class ReadmeExample
         Console.WriteLine($"{pushed.Status} {pushed.Reason}");
 
         // </synchronize>
+    }
+
+    public static async Task SwitchAsync(string path, CancellationToken cancellationToken)
+    {
+        // <switch>
+        using var repository = GitRepository.Open(path);
+        await repository.SwitchAsync("topic", new GitSwitchOptions { CreatesBranch = true }, cancellationToken);
+        await repository.RestoreAsync(["README.md"], cancellationToken: cancellationToken);
+        await repository.SwitchAsync("main", cancellationToken: cancellationToken);
+
+        // </switch>
     }
 
     public static void ReadStatus(string path, CancellationToken cancellationToken)

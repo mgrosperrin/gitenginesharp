@@ -54,7 +54,9 @@ internal static class UpstreamFinder
                 .Count();
     }
 
-    private static GitPath? FindName(GitConfiguration configuration, string branch)
+    /// <summary>Gives the full name of the upstream branch, or null if the configuration defines none that a fetch would store.</summary>
+    /// <exception cref="GitException">The name or a rule of the remote is invalid.</exception>
+    public static GitPath? FindName(GitConfiguration configuration, string branch)
     {
         if (!branch.StartsWith(BranchPrefix, StringComparison.Ordinal))
         {

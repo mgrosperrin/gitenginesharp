@@ -2,7 +2,7 @@
 
 A Git client library written entirely in .NET 11. No native dependency: it runs wherever .NET runs, without an installed `git` or `ssh`.
 
-> **Status: under construction.** Files can be published to a server over HTTPS, and repositories cloned, fetched and pushed, in memory or on the disk. The changes of a working directory can be committed, but there is no checkout yet. The design is in [`docs/plan.md`](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) and progress is tracked in the [1.0.0 milestone](https://github.com/mgrosperrin/gitenginesharp/milestone/1).
+> **Status: under construction.** Files can be published to a server over HTTPS, and repositories cloned, fetched and pushed, in memory or on the disk. The changes of a working directory can be committed, and branches switched. The design is in [`docs/plan.md`](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md) and progress is tracked in the [1.0.0 milestone](https://github.com/mgrosperrin/gitenginesharp/milestone/1).
 
 | Package | Content |
 |---|---|
@@ -27,10 +27,11 @@ A Git client library written entirely in .NET 11. No native dependency: it runs 
 | Files that differ between two commits, tags or directories, as `git diff --raw` lists them, with a choice of paths | Available |
 | Renamed and copied files found with the same rules as Git: similarity, limit on the number of files, which is reported | Available |
 | Repositories on the disk found, opened and created; Git can use them at the same time | Available |
-| Clone to the disk, bare or without files, and fetch into a repository on the disk, over HTTPS | Available |
+| Clone to the disk, with its files or bare, and fetch into a repository on the disk, over HTTPS | Available |
 | Push of a branch from a repository over HTTPS, with the commits that the server lacks | Available |
 | State of the working directory, like `git status`, without the detection of renamed files | Available |
 | Files added to the index and removed, commits created or amended, merges finished, like `git add`, `git rm` and `git commit` | Available |
+| `git switch`, `git reset` and `git restore`; branches and lightweight tags created and deleted | Available |
 | Configuration of Git read and changed like `git config`: levels, includes, conditions, comments kept | Available |
 | Comparison of two contents line by line, written as hunks that `git apply` accepts. The whitespace options of Git are available; as with Git, a patch made with them may not apply | Available |
 | Three-way merge of a content: conflicts as ranges of lines, markers in the styles `merge`, `diff3` and `zdiff3`, resolution with `ours`, `theirs`, `union` or your own choice | Available |
@@ -114,7 +115,7 @@ foreach (var file in repository.GetChanges(latest.Id, newest, cancellationToken:
 This clones to the disk, then uses the server that the configuration of the repository names, like `git fetch` and `git push`. A `GitRemote` created from a URL does as `git fetch` and `git push` with a URL: `refs/remotes/` does not change unless you give `RemoteName`. To open an existing repository, use `GitRepository.Open` or `GitRepository.Find`:
 
 ```csharp
-using var local = await remote.CloneAsync(path, new GitCloneOptions { WithoutFiles = true }, cancellationToken);
+using var local = await remote.CloneAsync(path, cancellationToken: cancellationToken);
 using var origin = GitRemote.Open(local, "origin", GitCredentials.Basic("ada", token));
 if (origin.IsFetchSupported)
 {
@@ -126,7 +127,7 @@ var pushed = await origin.PushAsync(local, "main", new GitPushOptions { RemoteBr
 Console.WriteLine($"{pushed.Status} {pushed.Reason}");
 ```
 
-- References, reflogs, `FETCH_HEAD` and tracking references are those that Git would write. The working directory is never changed: a fetch that would move the branch checked out in it is refused.
+- References, reflogs, `FETCH_HEAD` and tracking references are those that Git would write. A fetch never changes the working directory: one that would move the branch checked out in it is refused.
 - `GitRemote.Open` applies `insteadOf`, `pushInsteadOf`, `pushurl`, `remote.pushDefault` and `branch.<name>.pushRemote`. A repository whose origin uses SSH opens and reads normally: only fetches and pushes fail.
 - Credentials go to the server of `FetchUrl`, and to that of `PushUrl` only if it is the same one or if you give them for it. Check these URLs if you did not write the configuration yourself. Credential helpers are never run.
 - `PushAsync` with a repository never replaces the history, unless `GitPushOptions.ReplacedCommitId` names the commit that the branch of the server must have.
@@ -162,11 +163,24 @@ if (repository.IsAddSupported && repository.IsCommitSupported && !repository.Get
 - `RemoveAsync` refuses to lose changes that no commit contains, unless `GitRemoveOptions.LosesChanges` is set.
 - The author comes from the same variables and settings as with Git, or from `GitCommitOptions`. Without a message, `CommitAsync` uses the one of the merge in progress. Resolutions of conflicts are not recorded for `git rerere`.
 
+This creates a branch, undoes the changes of a file, then goes back:
+
+```csharp
+using var repository = GitRepository.Open(path);
+await repository.SwitchAsync("topic", new GitSwitchOptions { CreatesBranch = true }, cancellationToken);
+await repository.RestoreAsync(["README.md"], cancellationToken: cancellationToken);
+await repository.SwitchAsync("main", cancellationToken: cancellationToken);
+```
+
+- If changes or untracked files would be lost, `SwitchAsync` changes nothing, and `GitCheckoutConflictException` lists them. As in Git, ignored files are not protected. `RestoreAsync`, `ResetAsync` with `Hard` and `DiscardsChanges` lose changes on purpose.
+- A commit can never write outside the working directory or in `.git`. Two files that would have the same name on the disk, such as `a` and `A` on Windows, are an error, where Git keeps only one.
+- A submodule only gets an empty directory, as with Git by default.
+
 ## Unsupported features
 
 Nothing is skipped silently. An operation that needs something this library does not support, such as an SSH remote, Git LFS or a hook, throws `GitFeatureNotSupportedException` before changing anything. A property next to each such operation tells in advance whether it can run.
 
-Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. For now, `Lfs` and `ExternalFilters` have an effect on `GitTreeBuilder`, `GetStatus` and `AddAsync`, `Hooks` on commits, changes of the index, fetches and pushes of a repository on the disk, `RequiredSignatures` on commits, and `ReplacementReferences` on the history, `GetStatus`, `RemoveAsync` and `CommitAsync`: the other operations concerned are still to come. For a remote, see `GitRemote.IsPushSupported`.
+Some features can be ignored on purpose with `GitRepositoryOptions`: operations then act as if they were not configured. The [plan](https://github.com/mgrosperrin/gitenginesharp/blob/main/docs/plan.md#unsupported-features-fail-clearly) lists them. For now, `Lfs` and `ExternalFilters` have an effect on `GitTreeBuilder`, `GetStatus`, `AddAsync` and checkouts, `Hooks` on commits, changes of the index, checkouts, branches, tags, fetches and pushes of a repository on the disk, `RequiredSignatures` on commits, and `ReplacementReferences` on the history, `GetStatus`, `RemoveAsync`, `CommitAsync` and checkouts: the other operations concerned are still to come. For a remote, see `GitRemote.IsPushSupported`.
 
 ## Third-party software
 
