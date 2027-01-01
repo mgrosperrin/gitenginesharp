@@ -12,14 +12,16 @@ public class ForgeTests
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Theory(Explicit = true)]
-    [InlineData("GITHUB_TEST")]
-    [InlineData("AZURE_TEST")]
-    public async Task Versions_are_published_then_retrieved(string prefix)
+    [InlineData("URL_GITHUB_TEST_SHA1", "TOKEN_GITHUB_TEST", GitHashAlgorithm.Sha1)]
+    [InlineData("URL_GITHUB_TEST_SHA256", "TOKEN_GITHUB_TEST", GitHashAlgorithm.Sha256)]
+    [InlineData("URL_AZURE_TEST", "TOKEN_AZURE_TEST", GitHashAlgorithm.Sha1)]
+    public async Task Versions_are_published_then_retrieved(string url, string token, GitHashAlgorithm algorithm)
     {
-        using var remote = new GitRemote(GetSetting(prefix + "_URL"), GitCredentials.Basic("token", GetSetting(prefix + "_TOKEN")));
+        using var remote = new GitRemote(GetSetting(url), GitCredentials.Basic("token", GetSetting(token)));
 
         // The first run creates the branch. The next ones add to it.
         var before = await remote.GetBranchAsync("gitenginesharp-tests", Cancellation);
+        Assert.Equal(algorithm, before.HashAlgorithm);
         var first = await PublishAsync(remote, before, "first");
         var between = await remote.GetBranchAsync("gitenginesharp-tests", Cancellation);
         Assert.Equal(first, between.CommitId);
@@ -47,12 +49,13 @@ public class ForgeTests
     }
 
     [Theory(Explicit = true)]
-    [InlineData("GITHUB_TEST")]
-    [InlineData("AZURE_TEST")]
-    public async Task Wrong_token_is_refused_without_being_shown(string prefix)
+    [InlineData("URL_GITHUB_TEST_SHA1")]
+    [InlineData("URL_GITHUB_TEST_SHA256")]
+    [InlineData("URL_AZURE_TEST")]
+    public async Task Wrong_token_is_refused_without_being_shown(string url)
     {
         const string Token = "this-token-does-not-exist";
-        using var remote = new GitRemote(GetSetting(prefix + "_URL"), GitCredentials.Basic("token", Token));
+        using var remote = new GitRemote(GetSetting(url), GitCredentials.Basic("token", Token));
 
         var error = await Assert.ThrowsAsync<GitHttpException>(() => remote.GetBranchAsync("main", Cancellation));
 

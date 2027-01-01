@@ -26,4 +26,4 @@ A tag runs the workflow file of its own commit, which could have been altered if
 
 ## Tests on real servers
 
-The `Scheduled` workflow pushes every week to two repositories that are only used for this, on GitHub and Azure DevOps. It needs the environment `forges`, restricted to `main`, with the variables `GITHUB_TEST_URL` and `AZURE_TEST_URL` and the secrets `GITHUB_TEST_TOKEN` and `AZURE_TEST_TOKEN`. Each token must give access to its test repository only. The repository variable `FORGE_TESTS` set to `true` enables these tests.
+The `Scheduled` workflow pushes every week to three repositories that are only used for this: two on GitHub, one of which uses SHA-256, and one on Azure DevOps. It needs the environment `forges`, restricted to `main`, with the variables `URL_GITHUB_TEST_SHA1`, `URL_GITHUB_TEST_SHA256` and `URL_AZURE_TEST` and the secrets `TOKEN_GITHUB_TEST` and `TOKEN_AZURE_TEST`. Each token must give access to the test repositories of its server only. The repository variable `FORGE_TESTS` set to `true` enables these tests.

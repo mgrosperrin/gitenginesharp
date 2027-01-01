@@ -47,7 +47,8 @@ jobs:
       - run: dotnet build --configuration Release
       - run: dotnet test --no-build --configuration Release --project tests/GitEngineSharp.Client.Tests -- --explicit only
         env:
-          GITHUB_TEST_URL: ${{ vars.GITHUB_TEST_URL }}
-          GITHUB_TEST_TOKEN: ${{ secrets.GITHUB_TEST_TOKEN }}
-          AZURE_TEST_URL: ${{ vars.AZURE_TEST_URL }}
-          AZURE_TEST_TOKEN: ${{ secrets.AZURE_TEST_TOKEN }}
+          URL_GITHUB_TEST_SHA1: ${{ vars.URL_GITHUB_TEST_SHA1 }}
+          URL_GITHUB_TEST_SHA256: ${{ vars.URL_GITHUB_TEST_SHA256 }}
+          TOKEN_GITHUB_TEST: ${{ secrets.TOKEN_GITHUB_TEST }}
+          URL_AZURE_TEST: ${{ vars.URL_AZURE_TEST }}
+          TOKEN_AZURE_TEST: ${{ secrets.TOKEN_AZURE_TEST }}
