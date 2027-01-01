@@ -74,7 +74,7 @@ public sealed partial class GitRepository : IDisposable
     public bool IsHistorySupported => IsSupported(CheckHistory);
 
     /// <summary>
-    /// Whether the two forms of <see cref="MergeTrees(ObjectId, ObjectId, GitTreeMergeOptions?, CancellationToken)"/> can work. False in the same
+    /// Whether the forms of <see cref="MergeTrees(ObjectId, ObjectId, GitTreeMergeOptions?, CancellationToken)"/> can work. False in the same
     /// cases as <see cref="IsHistorySupported"/>, or if "merge.renormalize" is true. The files are not examined: one of them can still need an
     /// external program, if the attribute "merge" or "merge.default" gives one and both sides have changed the file. The merge then fails, but
     /// it has changed nothing.
@@ -428,6 +428,39 @@ public sealed partial class GitRepository : IDisposable
     {
         CheckMerge().ThrowIfUnsupported();
         return CommitMerger.Merge(this, baseId, oursId, theirsId, options ?? new GitTreeMergeOptions(), cancellationToken);
+    }
+
+    /// <summary>
+    /// Merges a version into the result of a previous merge, without writing anything in the meantime. This is how to apply several commits one
+    /// after the other, as "git rebase" and "git cherry-pick" do: each result becomes our version for the next commit.
+    /// </summary>
+    /// <param name="baseId">The common ancestor: a commit, an annotated tag or a tree, or null for an empty directory.</param>
+    /// <param name="ours">The previous merge, made in this repository.</param>
+    /// <param name="theirsId">The version whose changes are added.</param>
+    /// <param name="options">How to merge, or null for the configuration of the repository, then the default options of Git.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The merged tree, and the conflicts. A conflict is a result, not an exception.</returns>
+    /// <remarks>See the other methods for the attributes, the conversions and the other exceptions.</remarks>
+    /// <exception cref="ArgumentException">The previous merge has conflicts: their markers would be merged as the content of the files.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// <see cref="IsMergeTreesSupported"/> is false, or an external program should merge a file. This is only known once a file needs it, but
+    /// nothing was changed.
+    /// </exception>
+    public GitTreeMerge MergeTrees(
+        ObjectId? baseId,
+        GitTreeMerge ours,
+        ObjectId theirsId,
+        GitTreeMergeOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ours);
+        if (!ours.IsClean)
+        {
+            throw new ArgumentException("The conflicts of the previous merge must be solved before another one.", nameof(ours));
+        }
+
+        CheckMerge().ThrowIfUnsupported();
+        return CommitMerger.Merge(this, baseId, ours, theirsId, options ?? new GitTreeMergeOptions(), cancellationToken);
     }
 
     /// <summary>Closes the files and releases the memory. The repository must no longer be used.</summary>

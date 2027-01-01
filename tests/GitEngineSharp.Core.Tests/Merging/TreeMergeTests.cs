@@ -255,6 +255,85 @@ public sealed class TreeMergeTests : IDisposable
     }
 
     [Fact]
+    public void Commits_are_applied_one_after_the_other_like_git_rebase()
+    {
+        // The second commit changes what the first one has created, and the third one leaves it alone.
+        var ids = _sample.Create(
+        [
+            new TestCommit(Parse("d/a=1 2 3 4 5;b=1")),
+            new TestCommit(Parse("d/a=0 1 2 3 4 5;b=1;e=1"), 0),
+            new TestCommit(Parse("d/a=1 2 3 6 5;b=1"), 0),
+            new TestCommit(Parse("d/a=1 2 3 6 5 7;b=1"), 2),
+            new TestCommit(Parse("d/a=1 2 3 6 5 7;b=2"), 3),
+        ]);
+        var git = _sample.Trees.Git;
+        var token = TestContext.Current.CancellationToken;
+
+        var first = Merge(ids[0], ids[1], ids[2]);
+        var second = _sample.Repository.MergeTrees(ids[2], first, ids[3], null, token);
+        var third = _sample.Repository.MergeTrees(ids[3], second, ids[4], null, token);
+
+        git.Git("checkout", "-q", "-B", "rebased", $"{ids[4]}");
+        git.Git("rebase", "-q", "--onto", $"{ids[1]}", $"{ids[0]}");
+        Assert.Equal(
+            git.Git("rev-parse", "rebased~2^{tree}", "rebased~1^{tree}", "rebased^{tree}"),
+            $"{first.TreeId}\n{second.TreeId}\n{third.TreeId}");
+        Assert.Equal("line 0\nline 1\nline 2\nline 3\nline 6\nline 5\nline 7\n", Read(third, "d/a"));
+
+        // The last result has all that the repository did not have: "d/a", "d" and the root.
+        Assert.Equal(3, third.Tree.ObjectCount);
+        Assert.Throws<ArgumentNullException>(() => _sample.Repository.MergeTrees(ids[2], null!, ids[3], null, token));
+    }
+
+    [Fact]
+    public void A_merge_with_conflicts_cannot_be_merged_again()
+    {
+        var ids = CreateCommits("a=1", "a=2", "a=3");
+
+        var merge = Merge(ids[0], ids[1], ids[2]);
+
+        Assert.Throws<ArgumentException>(() => _sample.Repository.MergeTrees(ids[0], merge, ids[2], null, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void Versions_of_a_conflict_can_be_read_even_if_the_repository_does_not_have_them()
+    {
+        // The two merges cross, and their common ancestor is a conflict.
+        var ids = _sample.Create(
+        [
+            new TestCommit(Parse("a=1")),
+            new TestCommit(Parse("a=2"), 0),
+            new TestCommit(Parse("a=3"), 0),
+            new TestCommit(Parse("a=4"), 1, 2),
+            new TestCommit(Parse("a=5"), 2, 1),
+        ]);
+        var token = TestContext.Current.CancellationToken;
+
+        var merge = _sample.Repository.MergeTrees(ids[3], ids[4], null, token);
+
+        var file = Assert.Single(merge.ConflictedFiles);
+        Assert.Throws<GitObjectNotFoundException>(() => _sample.Repository.ReadBlob(file.Base!.Value.Id, token));
+        Assert.StartsWith("<<<<<<<<< Temporary merge branch 1\n", ReadVersion(file.Base), StringComparison.Ordinal);
+        Assert.Equal("line 4\n", ReadVersion(file.Ours));
+        Assert.Equal("line 5\n", ReadVersion(file.Theirs));
+        Assert.Throws<GitException>(() => merge.ReadFile(new GitPath("b"), token));
+        Assert.Throws<GitException>(() => merge.ReadFile(default, token));
+
+        string ReadVersion(GitFileVersion? version) => Encoding.UTF8.GetString(merge.ReadBlob(version!.Value.Id, token).Content.Span);
+    }
+
+    [Fact]
+    public void Empty_trees_can_be_merged()
+    {
+        var ids = CreateCommits("a=1", "b=1");
+        var empty = ObjectId.Parse("4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+
+        Assert.Equal(GetTree(ids[0]), Merge(empty, empty, ids[0]).TreeId);
+        Assert.Equal(empty, Merge(ids[0], ids[0], empty).TreeId);
+        Assert.Equal(["a", "b"], List(Merge(empty, ids[0], ids[1])).Select(f => f.Path));
+    }
+
+    [Fact]
     public void Nothing_to_merge_gives_the_same_tree()
     {
         var ids = _sample.Create([new TestCommit(Parse("a=1")), new TestCommit(Parse("a=1;b=1"), 0)]);
@@ -341,12 +420,8 @@ public sealed class TreeMergeTests : IDisposable
 
     private IEnumerable<(string Path, GitTreeEntry Entry)> List(GitTreeMerge merge) => MergeSample.ListFiles(_sample.Repository, merge);
 
-    private string Read(GitTreeMerge merge, string path)
-    {
-        var id = List(merge).Single(f => f.Path == path).Entry.Id;
-        var created = merge.Tree.Objects.FirstOrDefault(o => o.Id == id)?.Memory;
-        return Encoding.UTF8.GetString((created ?? _sample.Repository.ReadBlob(id, TestContext.Current.CancellationToken).Content).Span);
-    }
+    private static string Read(GitTreeMerge merge, string path) =>
+        Encoding.UTF8.GetString(merge.ReadFile(new GitPath(path), TestContext.Current.CancellationToken).Content.Span);
 
     private static IEnumerable<string> GetConflicts(GitTreeMerge merge) => merge.Conflicts.Select(c => $"{c.Kind}:{c.Path}");
 

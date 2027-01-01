@@ -26,11 +26,12 @@ internal sealed class CommitMerger
     /// <param name="objects">Receives what the merge creates.</param>
     /// <param name="ourTree">The tree of our version.</param>
     /// <param name="settings">How to merge.</param>
-    private CommitMerger(MergeObjects objects, ObjectId ourTree, MergeSettings settings)
+    /// <param name="hasPreviousMerge">Whether our version comes from a previous merge.</param>
+    private CommitMerger(MergeObjects objects, ObjectId ourTree, MergeSettings settings, bool hasPreviousMerge = false)
     {
         _options = settings.Options;
         _objects = objects;
-        _merger = new TreeMerger(objects, CreateAttributes(objects.Repository, ourTree, settings), settings);
+        _merger = new TreeMerger(objects, CreateAttributes(objects.Repository, ourTree, settings), settings, hasPreviousMerge);
     }
 
     /// <summary>Merges two commits. Their merge bases are found in the history.</summary>
@@ -48,10 +49,36 @@ internal sealed class CommitMerger
     public static GitTreeMerge Merge(
         GitRepository repository, ObjectId? baseId, ObjectId oursId, ObjectId theirsId, GitTreeMergeOptions options, CancellationToken cancellationToken)
     {
-        var @base = repository.FindTree(baseId, cancellationToken);
-        var (ours, theirs) = (repository.FindTree(oursId, cancellationToken)!.Value, repository.FindTree(theirsId, cancellationToken)!.Value);
         using var objects = new MergeObjects(repository.Objects);
-        var merger = new CommitMerger(objects, ours, new MergeSettings(repository, options));
+        return Merge(repository, objects, baseId, oursId, theirsId, options, hasPreviousMerge: false, cancellationToken);
+    }
+
+    /// <summary>Merges a version into the result of a previous merge.</summary>
+    public static GitTreeMerge Merge(
+        GitRepository repository, ObjectId? baseId, GitTreeMerge ours, ObjectId theirsId, GitTreeMergeOptions options, CancellationToken cancellationToken)
+    {
+        using var objects = new MergeObjects(repository.Objects);
+        objects.Add(ours.Tree);
+        return Merge(repository, objects, baseId, ours.TreeId, theirsId, options, hasPreviousMerge: true, cancellationToken);
+    }
+
+    private static GitTreeMerge Merge(
+        GitRepository repository,
+        MergeObjects objects,
+        ObjectId? baseId,
+        ObjectId oursId,
+        ObjectId theirsId,
+        GitTreeMergeOptions options,
+        bool hasPreviousMerge,
+        CancellationToken cancellationToken)
+    {
+        // Git knows it even if the repository does not have it.
+        var empty = GitTree.Create([], repository.HashAlgorithm);
+        objects.Add(empty);
+        var @base = objects.Repository.FindTree(baseId, cancellationToken);
+        var ours = objects.Repository.FindTree(oursId, cancellationToken) ?? empty.Id;
+        var theirs = objects.Repository.FindTree(theirsId, cancellationToken) ?? empty.Id;
+        var merger = new CommitMerger(objects, ours, new MergeSettings(repository, options), hasPreviousMerge);
         return merger._merger.Merge(
             new TreeMergeInput(@base, ours, theirs, merger.CreateLabels(baseId?.ToString() ?? "empty tree", oursId, theirsId), Depth: 0),
             cancellationToken);

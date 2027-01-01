@@ -219,10 +219,11 @@ The [README](../README.md#what-works-today) shows it in full.
 
 ### API for the in-memory merge
 
-- `GitRepository.MergeTrees` merges two commits like `git merge-tree --write-tree`, or two versions whose common ancestor is given. Cherry-pick, revert and rebase use the second form.
+- `GitRepository.MergeTrees` merges two commits like `git merge-tree --write-tree`, or two versions whose common ancestor is given. Cherry-pick, revert and rebase use the second form, or the third one, in which our version is the result of a previous merge.
 - A conflict is a **result**. The merged tree, the kinds of conflicts and the versions of each file are those of Git, which random histories check.
 - An option that is null takes the value of the configuration (`merge.*`, then `diff.*` where Git does so), then the default value of Git.
-- Nothing is written: the new objects are in a `GitTreeSnapshot`, ready for `GitRemote.PushAsync`.
+- Nothing is written: the new objects are in a `GitTreeSnapshot`, ready for `GitRemote.PushAsync`. `GitTreeMerge` reads the files of the result and the versions of the conflicts, which the repository does not have.
+- A result without conflict can be our version of a next merge. Its tree then has all that the repository lacks, so each step of a rebase stands alone. The result is not exposed as a repository: its other methods would write references to objects that do not exist on the disk.
 - Lines are compared and placed like Git 2.54 and later, which compares them again once the changes of the `histogram` algorithm have moved. Older versions rarely give another result.
 - Known differences with Git: a file is never lost when it follows a renamed directory, a directory with a dangerous name is not written, and the ID of the common ancestor in the markers always has 7 digits.
 

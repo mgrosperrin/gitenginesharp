@@ -132,10 +132,10 @@ foreach (var conflict in merge.Conflicts)
 }
 ```
 
-- `MergeTrees` changes nothing in the repository: a conflict is a result, and `merge.Tree` then contains the files with their conflict markers. `ConflictedFiles` gives the versions to choose from.
+- `MergeTrees` changes nothing in the repository: a conflict is a result, and `merge.Tree` then contains the files with their conflict markers. `ConflictedFiles` gives the versions to choose from. `merge.ReadFile` and `merge.ReadBlob` give their contents.
 - The full history of the two branches is needed to find their common ancestor. If a truncated history prevents it, this is an error, not a wrong merge.
 - For a repository on the disk, the settings of Git such as `merge.conflictStyle` and `merge.renames` apply, unless the options give another value.
-- A second form of `MergeTrees` takes the common ancestor. With the parent of a commit, it applies the changes of this commit to another one.
+- A second form of `MergeTrees` takes the common ancestor. With the parent of a commit, it applies the changes of this commit to another one. Our version can also be the result of a previous merge: several commits are then applied one after the other in memory, as `git rebase` does.
 - The references are those of `git clone`: `refs/remotes/origin/main`, `refs/tags/v1` and so on. `FetchAsync` then retrieves only what is missing, and tells which references changed.
 - Everything received is checked before any reference changes. A truncated history is never hidden: see `IsShallow`.
 - The repository is held in memory. `MaxPackLength` limits what a server can send, 2 GB by default.

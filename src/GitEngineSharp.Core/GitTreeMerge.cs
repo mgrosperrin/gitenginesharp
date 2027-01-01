@@ -1,15 +1,22 @@
+using GitEngineSharp.Merging;
+
 namespace GitEngineSharp;
 
 /// <summary>The result of the merge of two trees. Nothing is written to the repository: the new objects are in <see cref="Tree"/>.</summary>
+/// <remarks>The methods read the repository, which must still be open.</remarks>
 public sealed class GitTreeMerge
 {
+    private readonly GitRepository _repository;
+
     internal GitTreeMerge(
+        GitRepository repository,
         GitTreeSnapshot tree,
         IReadOnlyList<GitTreeConflict> conflicts,
         IReadOnlyList<GitConflictedFile> conflictedFiles,
         IReadOnlyList<GitRelocatedFile> relocatedFiles,
         bool isRenameDetectionLimited)
     {
+        _repository = repository;
         Tree = tree;
         Conflicts = conflicts;
         ConflictedFiles = conflictedFiles;
@@ -21,8 +28,8 @@ public sealed class GitTreeMerge
     public bool IsClean => Conflicts.Count == 0;
 
     /// <summary>
-    /// The merged tree, with the objects that neither side has. A commit made with it can be sent to a server that has the two merged commits. In
-    /// case of conflict, this is what Git would write in the working tree: files can contain conflict markers.
+    /// The merged tree, with the objects that neither side has. A commit made with it can be sent to a server that has the two merged commits. If
+    /// our version is a previous merge, this also includes those of its objects that are still used. In case of conflict, this is what Git would write in the working tree: files can contain conflict markers.
     /// </summary>
     public GitTreeSnapshot Tree { get; }
 
@@ -46,4 +53,25 @@ public sealed class GitTreeMerge
     /// they exceed 512 MB. What the other side changed in these files is then a conflict, or is not at the right path.
     /// </summary>
     public bool IsRenameDetectionLimited { get; }
+
+    /// <summary>Reads a file of the merged tree. In case of conflict, it can contain conflict markers.</summary>
+    /// <param name="path">The path, such as that of a <see cref="GitConflictedFile"/>.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The file, as Git stores it. For a symbolic link, this is its target.</returns>
+    /// <exception cref="GitException">There is no file at this path, this is a submodule, or the file is corrupted or exceeds 1 GB.</exception>
+    public GitBlob ReadFile(GitPath path, CancellationToken cancellationToken = default) =>
+        new TreeLookup(_repository, TreeId).Find(path, cancellationToken) is { Mode: not (GitFileMode.Directory or GitFileMode.Submodule) } entry
+            ? ReadBlob(entry.Id, cancellationToken)
+            : throw new GitException($"The merged tree has no file '{UntrustedText.Neutralize(path.ToString())}'.");
+
+    /// <summary>
+    /// Reads a file from its ID: one of the merged tree, one of the versions in <see cref="ConflictedFiles"/>, which the repository does not always
+    /// have, or any other one of the repository.
+    /// </summary>
+    /// <param name="id">The ID of the blob.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The file, as Git stores it.</returns>
+    /// <exception cref="GitObjectNotFoundException">The object is not known.</exception>
+    /// <exception cref="GitException">The object is not a blob, is corrupted or exceeds 1 GB.</exception>
+    public GitBlob ReadBlob(ObjectId id, CancellationToken cancellationToken = default) => _repository.ReadBlob(id, cancellationToken);
 }

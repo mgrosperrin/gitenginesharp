@@ -19,7 +19,13 @@ internal sealed class MergeReport
 
     public void Add(GitRelocatedFile file) => _relocated.Add(file);
 
-    public GitTreeMerge ToResult(GitTreeSnapshot tree) => new(
+    /// <summary>The blobs that the result designates outside the merged tree.</summary>
+    public IEnumerable<ObjectId> Versions => _files.SelectMany(f => new[] { f.Base, f.Ours, f.Theirs }).OfType<GitFileVersion>().Select(v => v.Id);
+
+    /// <param name="repository">Reads the objects of the result.</param>
+    /// <param name="tree">The merged tree.</param>
+    public GitTreeMerge ToResult(GitRepository repository, GitTreeSnapshot tree) => new(
+        repository,
         tree,
         [.. _conflicts.OrderBy(c => c.Path)],
         [.. _files.OrderBy(f => f.Path)],

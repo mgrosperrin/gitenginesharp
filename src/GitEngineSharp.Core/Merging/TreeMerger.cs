@@ -7,7 +7,8 @@ namespace GitEngineSharp.Merging;
 /// <param name="objects">The objects of the repository, to which the merge adds what it creates.</param>
 /// <param name="attributes">The attributes of the files.</param>
 /// <param name="settings">The settings of the merge.</param>
-internal sealed class TreeMerger(MergeObjects objects, AttributeReader attributes, MergeSettings settings)
+/// <param name="hasPreviousMerge">Whether our tree comes from a previous merge.</param>
+internal sealed class TreeMerger(MergeObjects objects, AttributeReader attributes, MergeSettings settings, bool hasPreviousMerge)
 {
     /// <exception cref="GitFeatureNotSupportedException">An external program should merge a file.</exception>
     /// <exception cref="GitException">An object is missing or corrupted, or there are too many differences.</exception>
@@ -20,13 +21,19 @@ internal sealed class TreeMerger(MergeObjects objects, AttributeReader attribute
         new RenameResolver(input, table, files, report).Resolve(renames, cancellationToken);
         var results = new EntryResolver(input, table, files, report).Resolve(cancellationToken);
         var root = new MergedTreeWriter(objects).Write(input.Ours, results, cancellationToken);
-        return report.ToResult(new GitTreeSnapshot(root, GetCreatedObjects(table, root, cancellationToken), isUnchanged: root.Id == input.Ours));
+        var created = GetCreatedObjects(table, root, cancellationToken);
+        return report.ToResult(
+            objects.Keep(created.Select(o => o.Id).Concat(report.Versions)),
+            new GitTreeSnapshot(root, [.. created.Select(ObjectSource.FromObject)], isUnchanged: root.Id == input.Ours));
     }
 
-    /// <summary>Lists the objects of a merged tree that neither side has, each of them once.</summary>
-    private List<ObjectSource> GetCreatedObjects(MergeTable table, GitTree root, CancellationToken cancellationToken)
+    /// <summary>
+    /// Lists the objects of a merged tree that neither side has, each of them once. Those of a previous merge count as new, since they are not in
+    /// the repository.
+    /// </summary>
+    private List<GitObject> GetCreatedObjects(MergeTable table, GitTree root, CancellationToken cancellationToken)
     {
-        var created = new List<ObjectSource>();
+        var created = new List<GitObject>();
         var seen = new HashSet<ObjectId>();
         var trees = new Stack<(byte[] Prefix, GitTree Tree)>();
         Add(new GitTreeEntry(default, GitFileMode.Directory, root.Id), []);
@@ -44,10 +51,10 @@ internal sealed class TreeMerger(MergeObjects objects, AttributeReader attribute
         void Add(GitTreeEntry entry, byte[] path)
         {
             if (objects.FindCreated(entry.Id) is { } value
-                && !Array.Exists(MergeSides.All, s => table.FindOriginal(s, new GitPath(path), cancellationToken)?.Id == entry.Id)
+                && !Array.Exists(MergeSides.All, s => !(s == MergeSide.Ours && hasPreviousMerge) && table.FindOriginal(s, new GitPath(path), cancellationToken)?.Id == entry.Id)
                 && seen.Add(entry.Id))
             {
-                created.Add(ObjectSource.FromObject(value));
+                created.Add(value);
                 if (value is GitTree tree)
                 {
                     trees.Push((path.Length == 0 ? path : [.. path, (byte)'/'], tree));
