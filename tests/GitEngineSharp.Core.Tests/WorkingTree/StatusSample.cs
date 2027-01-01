@@ -68,10 +68,12 @@ internal static class StatusSample
             ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--no-renames", .. untracked, .. ignored];
         var actual = git.Format(status).Order(StringComparer.Ordinal).ToList();
         var expected = RunGit();
-        if (!expected.SequenceEqual(actual) && expected.Count >= actual.Count)
+        if (!expected.SequenceEqual(actual))
         {
-            // If the size of a file changed, old versions of Git do not look whether a conversion explains it.
-            git.Environment["GIT_INDEX_FILE"] = git.WriteIndexWithoutStamps();
+            // If the size of a file changed, old versions of Git do not look whether a conversion explains it. Git does not see
+            // either that new attributes change the meaning of a file whose dates are the same. This library sees it if the file was changed
+            // in the same second as the index, which Git can tell apart when it uses nanoseconds. It must not see more for other files.
+            git.Environment["GIT_INDEX_FILE"] = git.WriteIndexWithoutStamps(onlyRecent: expected.Count < actual.Count);
             expected = RunGit();
             git.Environment.Remove("GIT_INDEX_FILE");
         }
@@ -86,11 +88,13 @@ internal static class StatusSample
     }
 
     /// <summary>Writes a copy of the index in which nothing is known about the files, so that Git compares their content.</summary>
-    public static string WriteIndexWithoutStamps(this TestRepository git)
+    /// <param name="git">The repository.</param>
+    /// <param name="onlyRecent">Whether to keep what is known about the files that are older than the index.</param>
+    public static string WriteIndexWithoutStamps(this TestRepository git, bool onlyRecent = false)
     {
         var index = git.OpenIndex(git.Open().Format.HashAlgorithm).Read(IndexSample.Token);
         var path = Path.Join(git.Root, "without-stamps.index");
-        var copy = new StagingIndex(index.Algorithm, [.. index.Entries.ToArray().Select(e => e with { Stamp = default })]);
+        var copy = new StagingIndex(index.Algorithm, [.. index.Entries.ToArray().Select(e => onlyRecent && !index.IsRacy(e) ? e : e with { Stamp = default })]);
         File.WriteAllBytes(path, IndexSample.Write(copy, version: 3));
         return path;
     }
