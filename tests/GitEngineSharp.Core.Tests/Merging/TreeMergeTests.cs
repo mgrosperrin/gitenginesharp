@@ -84,6 +84,25 @@ public sealed class TreeMergeTests : IDisposable
         Assert.Equal("line 0\nline 1\nline 2\nline 3\nline 4\nline 5\n", Read(merge, "b"));
     }
 
+    [Theory]
+    [InlineData(GitDirectoryRenameBehavior.Follow, false)]
+    [InlineData(GitDirectoryRenameBehavior.Follow, true)]
+    [InlineData(GitDirectoryRenameBehavior.Conflict, false)]
+    [InlineData(GitDirectoryRenameBehavior.Conflict, true)]
+    public void An_unchanged_file_gives_way_to_a_directory_that_follows_another_one(GitDirectoryRenameBehavior behavior, bool isSwapped)
+    {
+        // Git 2.43 loses the file "b/sub".
+        var ids = CreateCommits("a/x=1;a/y=2;b/sub=3", "b/x=1;b/y=2;b/sub=3", "a/x=1;a/y=2;a/w=4;a/sub/z=5;b/sub=3");
+        var (ours, theirs) = isSwapped ? (ids[2], ids[1]) : (ids[1], ids[2]);
+
+        var merge = Merge(ids[0], ours, theirs, new() { DirectoryRenames = behavior });
+
+        Assert.Equal(["b/sub/z", $"b/sub~{ours}", "b/w", "b/x", "b/y"], List(merge).Select(f => f.Path).Order(StringComparer.Ordinal));
+        Assert.Equal("line 3\n", Read(merge, $"b/sub~{ours}"));
+        Assert.Contains($"FileAndDirectory:b/sub~{ours}", GetConflicts(merge));
+        Assert.Contains(merge.ConflictedFiles, f => f.Path == new GitPath($"b/sub~{ours}"));
+    }
+
     [Fact]
     public void Renames_can_be_ignored_or_limited()
     {

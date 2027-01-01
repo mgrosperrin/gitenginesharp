@@ -18,6 +18,8 @@ internal sealed class EntryResolver(TreeMergeInput input, MergeTable table, File
     /// <returns>What is at each path, or null if there is nothing.</returns>
     public IReadOnlyDictionary<GitPath, GitTreeEntry?> Resolve(CancellationToken cancellationToken)
     {
+        AddFilesInPlaceOfDirectories(cancellationToken);
+
         // The content of a directory comes before a file that has its path: it tells whether the directory still exists.
         foreach (var entry in table.Entries.OrderByDescending(e => e.Path).ToList())
         {
@@ -26,6 +28,29 @@ internal sealed class EntryResolver(TreeMergeInput input, MergeTable table, File
         }
 
         return _results;
+    }
+
+    /// <summary>
+    /// A file that follows a renamed directory can need a directory where there is a file that no side has changed. This file must then go
+    /// elsewhere.
+    /// </summary>
+    private void AddFilesInPlaceOfDirectories(CancellationToken cancellationToken)
+    {
+        var seen = new HashSet<GitPath>();
+        foreach (var entry in table.Entries.Where(e => Array.Exists(MergeSides.All, s => e[s] is not null)).ToList())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var directory in DirectoryRenames.GetSelfAndAbove(entry.Path.GetDirectory()).TakeWhile(seen.Add))
+            {
+                if (!table.TryGet(directory, out _)
+                    && table.FindOriginal(MergeSide.Ours, directory, cancellationToken) is { Mode: not GitFileMode.Directory } file)
+                {
+                    var version = new GitFileVersion(directory, file.Mode, file.Id);
+                    var unchanged = table.GetOrAdd(directory);
+                    (unchanged.Base, unchanged[MergeSide.Ours], unchanged[MergeSide.Theirs]) = (version, version, version);
+                }
+            }
+        }
     }
 
     private void Resolve(MergeEntry entry, CancellationToken cancellationToken)
