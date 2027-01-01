@@ -85,7 +85,7 @@ public class GitRemoteTests
         current = await remote.GetBranchAsync("main", Cancellation);
         var missing = ObjectId.Parse(new string('1', 40));
         Assert.Equal(GitPushStatus.Rejected, (await remote.ForcePushAsync(missing, current, Cancellation)).Status);
-        await Assert.ThrowsAsync<ArgumentException>(() => remote.ForcePushAsync(default, current, Cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() => remote.ForcePushAsync(default(ObjectId), current, Cancellation));
         await Assert.ThrowsAsync<ArgumentException>(() => remote.ForcePushAsync(rewritten, secondTree, current, Cancellation));
 
         // The server can refuse to replace a history.
