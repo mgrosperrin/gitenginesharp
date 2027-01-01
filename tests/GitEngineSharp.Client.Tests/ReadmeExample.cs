@@ -158,4 +158,22 @@ internal static class ReadmeExample
 
         // </merge>
     }
+
+    public static async Task CherryPickAsync(GitRemote remote, CancellationToken cancellationToken)
+    {
+        // <cherry-pick>
+        var release = await remote.GetBranchAsync("release", cancellationToken);
+        using var history = await remote.CloneAsync(new GitFetchOptions { Branches = ["main", "release"] }, cancellationToken);
+        var fix = history.FindReference("refs/remotes/origin/main")!.TargetId!.Value;
+
+        var options = new GitReplayOptions { Committer = new GitIdentity("Ada", "ada@example.com", DateTimeOffset.Now), RecordsOrigin = true };
+        var picked = history.CherryPick(fix, release.CommitId!.Value, options, cancellationToken);
+        if (picked.Commit is { } copy)
+        {
+            var sent = await remote.PushAsync(copy, picked.Merge.Tree, release, cancellationToken);
+            Console.WriteLine(sent.Status);
+        }
+
+        // </cherry-pick>
+    }
 }

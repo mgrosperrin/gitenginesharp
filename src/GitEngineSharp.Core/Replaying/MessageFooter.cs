@@ -74,17 +74,11 @@ internal static class MessageFooter
         return end;
     }
 
-    /// <summary>Whether a line starts with letters, digits or hyphens, then possibly spaces, then ":". A URL does not count.</summary>
+    /// <summary>Whether a line starts with letters, digits or hyphens, then possibly spaces, then ":". As in Git 2.55, a URL counts.</summary>
     private static bool HasName(string line)
     {
         var length = line.AsSpan().IndexOfAnyExcept(NameCharacters);
-        if (length <= 0)
-        {
-            return false;
-        }
-
-        var rest = line.AsSpan(length);
-        return rest.TrimStart(" \t").StartsWith(":", StringComparison.Ordinal) && !rest.StartsWith("://", StringComparison.Ordinal);
+        return length > 0 && line.AsSpan(length).TrimStart(" \t").StartsWith(":", StringComparison.Ordinal);
     }
 
     private static bool IsEmpty(string line) => !line.AsSpan().ContainsAnyExcept(" \t\r");

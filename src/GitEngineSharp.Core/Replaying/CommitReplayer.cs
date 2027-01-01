@@ -78,7 +78,7 @@ internal sealed class CommitReplayer
 
     private static (string Commit, string Parent) CreateLabels(SourceCommit source)
     {
-        var title = GitText.Decode(Encoding.Latin1.GetBytes(source.Title), null);
+        var title = GitText.Decode(Encoding.Latin1.GetBytes(source.Title), null).TrimEnd('\r');
         var label = GitConflictMarkers.ToLabel($"{source.Commit.Id.ToString()[..ShortIdLength]} ({title})");
         return (label, $"parent of {label}");
     }
