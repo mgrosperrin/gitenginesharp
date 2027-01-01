@@ -117,7 +117,7 @@ public sealed partial class GitRepository
     /// <param name="options">The limits, or null for the default ones.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>
     /// <returns>The plan, which can be changed. What was left out is in it too.</returns>
-    /// <remarks>Commits are not moved according to titles such as "fixup! ...". Attributes that tell whether a file is binary are not read.</remarks>
+    /// <remarks>Commits are not moved according to titles such as "fixup! ...".</remarks>
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
     /// <exception cref="GitFeatureNotSupportedException"><see cref="IsRebaseSupported"/> is false.</exception>
     /// <exception cref="GitTruncatedHistoryException">The history is truncated: the commits are not all known.</exception>

@@ -3,8 +3,6 @@ namespace GitEngineSharp.Replaying;
 /// <summary>Lists the commits to rebase, like "git rebase".</summary>
 internal sealed class RebasePlanner(GitRepository repository, GitRebaseOptions options)
 {
-    private readonly PatchIdentifier _patches = new(repository);
-
     public GitRebasePlan Create(ObjectId branchId, ObjectId upstreamId, ObjectId ontoId, CancellationToken cancellationToken)
     {
         var commits = new List<GitCommit>();
@@ -39,7 +37,12 @@ internal sealed class RebasePlanner(GitRepository repository, GitRebaseOptions o
         }
 
         // The contents are only read if the same files are changed.
-        var candidates = commits.ToLookup(c => PatchIdentifier.GetSummary(_patches.GetChanges(c, cancellationToken)));
+        var patches = new PatchIdentifier(repository, repository.ReadCommit(repository.Objects.Peel(branchId, cancellationToken), cancellationToken).TreeId);
+
+        // As in Git, commits that change nothing are never the same.
+        var candidates = commits.Select(c => (Commit: c, Changes: patches.GetChanges(c, cancellationToken)))
+            .Where(c => c.Changes.Count > 0)
+            .ToLookup(c => PatchIdentifier.GetSummary(c.Changes), c => c.Commit);
         var ids = new Dictionary<ObjectId, string>();
         var count = 0;
         foreach (var other in repository.GetHistory(upstreamId, new GitHistoryOptions { Excluded = [branchId] }, cancellationToken))
@@ -54,11 +57,11 @@ internal sealed class RebasePlanner(GitRepository repository, GitRebaseOptions o
                 continue;
             }
 
-            var changes = _patches.GetChanges(other, cancellationToken);
+            var changes = patches.GetChanges(other, cancellationToken);
             var same = candidates[PatchIdentifier.GetSummary(changes)].Where(c => !applied.Contains(c.Id)).ToList();
             if (same.Count > 0)
             {
-                var id = _patches.GetId(changes, cancellationToken);
+                var id = patches.GetId(changes, cancellationToken);
                 applied.UnionWith(same.Where(c => GetId(c) == id).Select(c => c.Id));
             }
         }
@@ -69,7 +72,7 @@ internal sealed class RebasePlanner(GitRepository repository, GitRebaseOptions o
         {
             if (!ids.TryGetValue(commit.Id, out var id))
             {
-                ids.Add(commit.Id, id = _patches.GetId(_patches.GetChanges(commit, cancellationToken), cancellationToken));
+                ids.Add(commit.Id, id = patches.GetId(patches.GetChanges(commit, cancellationToken), cancellationToken));
             }
 
             return id;

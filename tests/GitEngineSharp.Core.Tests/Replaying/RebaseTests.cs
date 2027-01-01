@@ -58,6 +58,55 @@ public sealed class RebaseTests : IDisposable
     }
 
     [Fact]
+    public void Renames_of_other_files_are_not_the_same_changes()
+    {
+        var ids = _sample.Create([new(Files("a=1;b=1;x=1")), new(Files("a=1;c=1;x=1"), 0), new(Files("b=1;c=1;x=1"), 0), new(Files("b=1;c=1;x=2"), 2)]);
+
+        var plan = Repository.PlanRebase(ids[3], ids[1], cancellationToken: Cancellation);
+
+        Assert.Empty(plan.AppliedIds);
+        Assert.Equal([ids[2], ids[3]], plan.Steps.Select(s => s.CommitId));
+    }
+
+    [Fact]
+    public void Commits_that_change_nothing_are_never_already_applied()
+    {
+        var ids = _sample.Create([new(Files("a=1")), new(Files("a=1"), 0), new(Files("a=1;b=1"), 1), new(Files("a=1"), 0), new(Files("a=1;c=1"), 3)]);
+
+        var plan = Repository.PlanRebase(ids[4], ids[2], cancellationToken: Cancellation);
+
+        Assert.Empty(plan.AppliedIds);
+        AssertSame(ids[4], Repository.Rebase(plan, Options, Cancellation), "rebase", $"{ids[2]}");
+    }
+
+    [Theory]
+    [InlineData("", null, true)]
+    [InlineData("a -diff", null, false)]
+    [InlineData("a binary", null, false)]
+    [InlineData("a diff", null, true)]
+    [InlineData("a diff=x", null, true)]
+    [InlineData("a diff=x", "true", false)]
+    public void Whitespace_counts_in_binary_files_only(string attributes, string? isBinary, bool isApplied)
+    {
+        if (isBinary is not null)
+        {
+            Git.Git("config", "diff.x.binary", isBinary);
+        }
+
+        var ids = _sample.Create([Create("1\n", "1"), Create("2\n", "1", 0), Create("2\t\n", "1", 0), Create("2\t\n", "2", 2)]);
+        using var repository = CommitReplayTests.Open(Git);
+
+        var plan = repository.PlanRebase(ids[3], ids[1], cancellationToken: Cancellation);
+
+        Assert.Equal(isApplied ? [ids[2]] : [], plan.AppliedIds);
+        Git.Git("reset", "-q", "--hard", $"{ids[3]}");
+        Assert.Equal(isApplied, RunAll(Git, "rebase", $"{ids[1]}").Contains("skipped previously applied commit", StringComparison.Ordinal));
+
+        TestCommit Create(string content, string other, params int[] parents) =>
+            new(new Dictionary<string, TestFile> { ["a"] = content, ["b"] = other, [".gitattributes"] = attributes + "\n" }, parents);
+    }
+
+    [Fact]
     public void Commits_that_already_have_the_right_parent_are_kept()
     {
         var ids = _sample.Create([new(Files("a=1")), new(Files("a=2"), 0), new(Files("a=2;b=1"), 1), new(Files("a=2;b=1;c=1"), 2)]);

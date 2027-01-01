@@ -88,7 +88,7 @@ internal sealed class CommitMerger
     /// Reads the attributes in our tree, which is what Git finds in the working tree when it starts a merge, and in the files that the
     /// configuration gives.
     /// </summary>
-    private static AttributeReader CreateAttributes(GitRepository repository, ObjectId ourTree, MergeSettings settings)
+    public static AttributeReader CreateAttributes(GitRepository repository, ObjectId ourTree, MergeSettings settings)
     {
         var tree = new TreeLookup(repository, ourTree);
         return new AttributeReader(

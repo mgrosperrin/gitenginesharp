@@ -1,21 +1,29 @@
 using System.Text;
+using GitEngineSharp.Attributes;
 using GitEngineSharp.Diff;
+using GitEngineSharp.Merging;
 
 namespace GitEngineSharp.Replaying;
 
 /// <summary>
-/// Recognizes commits that make the same changes, as "git patch-id" does: whitespace and line numbers do not count. Two commits that change nothing are
-/// also the same.
+/// Recognizes commits that make the same changes, as "git patch-id" does: whitespace and line numbers do not count, except in binary files.
 /// </summary>
-internal sealed class PatchIdentifier(GitRepository repository)
+/// <param name="repository">The repository.</param>
+/// <param name="treeId">The tree whose attributes tell which files are binary.</param>
+internal sealed class PatchIdentifier(GitRepository repository, ObjectId treeId)
 {
     private const int ContextLines = 3;
+
+    private static readonly GitDiffOptions WithoutRenames = new() { RenameDetection = GitRenameDetection.None };
+
+    private readonly AttributeReader _attributes =
+        CommitMerger.CreateAttributes(repository, treeId, new MergeSettings(repository, new GitTreeMergeOptions()));
 
     /// <summary>Finds the files that a commit without several parents changes.</summary>
     public GitFileChanges GetChanges(GitCommit commit, CancellationToken cancellationToken)
     {
         ObjectId? parent = commit.ParentIds.Count == 0 ? null : commit.ParentIds[0];
-        return repository.GetChanges(parent, commit.Id, cancellationToken: cancellationToken);
+        return repository.GetChanges(parent, commit.Id, WithoutRenames, cancellationToken);
     }
 
     /// <summary>Identifies the names and the modes of the files only. Different values are enough to tell that the changes are different.</summary>
@@ -38,7 +46,7 @@ internal sealed class PatchIdentifier(GitRepository repository)
         {
             AppendNames(hash, change);
             var (oldContent, newContent) = (Read(change.Old, cancellationToken), Read(change.New, cancellationToken));
-            if (oldContent is { } before && newContent is { } after && !GitTextDiff.IsBinary(before.Span) && !GitTextDiff.IsBinary(after.Span))
+            if (oldContent is { } before && newContent is { } after && IsText(change.Path, before, after))
             {
                 hash.Append("text"u8);
                 GitTextDiff.Compare(before, after, cancellationToken: cancellationToken).WriteHunks(hash, ContextLines, cancellationToken);
@@ -50,6 +58,18 @@ internal sealed class PatchIdentifier(GitRepository repository)
         }
 
         return hash.Finish();
+    }
+
+    private bool IsText(GitPath path, ReadOnlyMemory<byte> before, ReadOnlyMemory<byte> after)
+    {
+        var attribute = _attributes.Get(path)["diff"];
+        var isBinary = attribute.State == AttributeState.Value ? repository.Configuration?.GetBoolean($"diff.{attribute.Text}.binary") : null;
+        return attribute.State switch
+        {
+            AttributeState.Set => true,
+            AttributeState.Unset => false,
+            _ => isBinary is { } value ? !value : !GitTextDiff.IsBinary(before.Span) && !GitTextDiff.IsBinary(after.Span),
+        };
     }
 
     private static void AppendNames(PatchHash hash, GitFileChange change)
