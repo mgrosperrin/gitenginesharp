@@ -146,7 +146,11 @@ internal sealed class RebaseRunner
                 : _messages.CleanCopy(source.Message, hasNewLine: false);
             _current = new CombinedCommit
             {
-                ParentTreeId = _tree.Id, Author = author, IsKeptEmpty = isEmpty, SourceIds = [commit.Id], Messages = [message],
+                ParentTreeId = _tree.Id,
+                Author = author,
+                IsKeptEmpty = isEmpty,
+                SourceIds = [commit.Id],
+                Messages = [message],
             };
         }
         else
