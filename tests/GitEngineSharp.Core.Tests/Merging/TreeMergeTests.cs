@@ -205,16 +205,11 @@ public sealed class TreeMergeTests : IDisposable
         Assert.Equal(GitFeature.ExternalDiffOrMergeDriver, exception.Feature);
         Assert.Contains("'merge=ours' of 'a'", exception.Message, StringComparison.Ordinal);
         Assert.Throws<GitFeatureNotSupportedException>(() => repository.MergeTrees(ids[0], ids[1], ids[2], null, token));
-        Assert.False(repository.IsMergeTreesSupported(ids[1], ids[2], null, token));
-        Assert.False(repository.IsMergeTreesSupported(ids[0], ids[1], ids[2], null, token));
 
-        Assert.True(repository.IsMergeTreesSupported(ids[1], ids[2], ignored, token));
-        Assert.True(repository.IsMergeTreesSupported(ids[0], ids[1], ids[2], ignored, token));
+        // The property does not examine the files.
+        Assert.True(repository.IsMergeTreesSupported);
         Assert.Equal(["Content:a"], GetConflicts(repository.MergeTrees(ids[1], ids[2], ignored, token)));
-
-        // Nothing must be merged with the driver here, or another obstacle is not the subject.
-        Assert.True(repository.IsMergeTreesSupported(ids[1], ids[0], null, token));
-        Assert.True(repository.IsMergeTreesSupported(ids[1], ObjectId.Parse(new string('1', 40)), null, token));
+        Assert.True(repository.MergeTrees(ids[1], ids[0], null, token).IsClean);
     }
 
     [Fact]
@@ -334,7 +329,6 @@ public sealed class TreeMergeTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => new GitTreeMergeOptions { MinimumSimilarity = 101 });
         Assert.Throws<ArgumentOutOfRangeException>(() => new GitTreeMergeOptions { RenameLimit = -1 });
         Assert.Throws<ArgumentOutOfRangeException>(() => new GitTreeMergeOptions { DirectoryRenames = (GitDirectoryRenameBehavior)9 });
-        Assert.Throws<ArgumentNullException>(() => new GitTreeMergeOptions { RepositoryOptions = null! });
     }
 
     private GitTreeMerge Merge(ObjectId baseId, ObjectId oursId, ObjectId theirsId, GitTreeMergeOptions? options = null) =>
@@ -358,7 +352,7 @@ public sealed class TreeMergeTests : IDisposable
 
     private ObjectId[] CreateCommits(params string[] trees) => _sample.Create([.. trees.Select(t => new TestCommit(Parse(t)))]);
 
-    private static Dictionary<string, TestFile> Parse(string files) => files.Split(';', StringSplitOptions.RemoveEmptyEntries)
+    internal static Dictionary<string, TestFile> Parse(string files) => files.Split(';', StringSplitOptions.RemoveEmptyEntries)
         .Select(f => f.Split('=')).ToDictionary(f => f[0], f => CreateFile(f[1]));
 
     private static TestFile CreateFile(string text)

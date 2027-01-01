@@ -4,16 +4,16 @@ namespace GitEngineSharp.Merging;
 
 /// <summary>Finds what each side has renamed, and moves the files that must follow a directory renamed by the other side.</summary>
 /// <param name="repository">The repository, with what the merge creates.</param>
-/// <param name="options">The options of the merge.</param>
+/// <param name="settings">The settings of the merge.</param>
 /// <param name="input">What is being merged.</param>
 /// <param name="table">What each side has changed. The files that follow a directory are moved there.</param>
 /// <param name="report">Receives what cannot be decided.</param>
 internal sealed class RenameFinder(
-    GitRepository repository, GitTreeMergeOptions options, TreeMergeInput input, MergeTable table, MergeReport report)
+    GitRepository repository, MergeSettings settings, TreeMergeInput input, MergeTable table, MergeReport report)
 {
     public IReadOnlyList<MergeRename> Find(CancellationToken cancellationToken)
     {
-        if (!options.DetectRenames)
+        if (!settings.DetectRenames)
         {
             return [];
         }
@@ -27,7 +27,7 @@ internal sealed class RenameFinder(
         theirs = theirs with { Changes = Detect(MergeSide.Theirs, theirs.RemovedDirectories, directories, cancellationToken) };
 
         // As in Git, files do not follow directories in an ancestor.
-        var followsDirectories = !input.IsAncestor && options.DirectoryRenames != GitDirectoryRenameBehavior.Ignore;
+        var followsDirectories = !input.IsAncestor && settings.DirectoryRenames != GitDirectoryRenameBehavior.Ignore;
         var moves = followsDirectories ? FollowDirectories(ours, theirs, cancellationToken) : [];
         return [.. GetRenames(MergeSide.Ours, ours), .. GetRenames(MergeSide.Theirs, theirs)];
 
@@ -75,8 +75,8 @@ internal sealed class RenameFinder(
             return changes;
         }
 
-        var settings = new RenameSettings(FindsCopies: false, options.MinimumSimilarity, options.RenameLimit, IgnoresEmptyFiles: true);
-        var detector = new RenameDetector(repository, settings, hints: new RenameHints(IsNeeded, removedDirectories));
+        var renameSettings = new RenameSettings(FindsCopies: false, settings.Options.MinimumSimilarity, settings.RenameLimit, IgnoresEmptyFiles: true);
+        var detector = new RenameDetector(repository, renameSettings, hints: new RenameHints(IsNeeded, removedDirectories));
 
         // Among files with the same content, Git handles last those of the directories that the other side has not changed.
         var ordered = changes
@@ -144,7 +144,7 @@ internal sealed class RenameFinder(
         to[side] = from[side];
         from[side] = null;
         report.Add(new GitRelocatedFile(move.Path, move.NewPath));
-        if (options.DirectoryRenames == GitDirectoryRenameBehavior.Conflict)
+        if (settings.DirectoryRenames == GitDirectoryRenameBehavior.Conflict)
         {
             to.HasPathConflict = true;
             report.Add(

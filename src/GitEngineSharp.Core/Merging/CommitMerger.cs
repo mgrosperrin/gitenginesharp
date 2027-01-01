@@ -25,12 +25,12 @@ internal sealed class CommitMerger
 
     /// <param name="objects">Receives what the merge creates.</param>
     /// <param name="ourTree">The tree of our version.</param>
-    /// <param name="options">The options.</param>
-    private CommitMerger(MergeObjects objects, ObjectId ourTree, GitTreeMergeOptions options)
+    /// <param name="settings">How to merge.</param>
+    private CommitMerger(MergeObjects objects, ObjectId ourTree, MergeSettings settings)
     {
-        _options = options;
+        _options = settings.Options;
         _objects = objects;
-        _merger = new TreeMerger(objects, CreateAttributes(objects.Repository, ourTree), options);
+        _merger = new TreeMerger(objects, CreateAttributes(objects.Repository, ourTree, settings), settings);
     }
 
     /// <summary>Merges two commits. Their merge bases are found in the history.</summary>
@@ -41,7 +41,7 @@ internal sealed class CommitMerger
         var graph = new CommitGraph(repository.Objects);
         var (ours, theirs) = (graph.Resolve(oursId, cancellationToken), graph.Resolve(theirsId, cancellationToken));
         using var objects = new MergeObjects(repository.Objects);
-        return new CommitMerger(objects, ours.TreeId, options).Merge(ours, theirs, cancellationToken);
+        return new CommitMerger(objects, ours.TreeId, new MergeSettings(repository, options)).Merge(ours, theirs, cancellationToken);
     }
 
     /// <summary>Merges two versions whose common ancestor is given.</summary>
@@ -51,23 +51,27 @@ internal sealed class CommitMerger
         var @base = repository.FindTree(baseId, cancellationToken);
         var (ours, theirs) = (repository.FindTree(oursId, cancellationToken)!.Value, repository.FindTree(theirsId, cancellationToken)!.Value);
         using var objects = new MergeObjects(repository.Objects);
-        var merger = new CommitMerger(objects, ours, options);
+        var merger = new CommitMerger(objects, ours, new MergeSettings(repository, options));
         return merger._merger.Merge(
             new TreeMergeInput(@base, ours, theirs, merger.CreateLabels(baseId?.ToString() ?? "empty tree", oursId, theirsId), Depth: 0),
             cancellationToken);
     }
 
     /// <summary>
-    /// Reads the attributes in our tree. This is what Git finds in the working tree when it starts a merge.
+    /// Reads the attributes in our tree, which is what Git finds in the working tree when it starts a merge, and in the files that the
+    /// configuration gives.
     /// </summary>
-    private static AttributeReader CreateAttributes(GitRepository repository, ObjectId ourTree)
+    private static AttributeReader CreateAttributes(GitRepository repository, ObjectId ourTree, MergeSettings settings)
     {
         var tree = new TreeLookup(repository, ourTree);
-        return new AttributeReader(path =>
+        return new AttributeReader(
+            path =>
             tree.Find(path, CancellationToken.None) is { Mode: not (GitFileMode.Directory or GitFileMode.Submodule) } entry
             && repository.ReadLength(entry.Id) < AttributeFile.MaxLength
                 ? new AttributeContent(repository.ReadBlob(entry.Id).Content, IsObject: true)
-                : null);
+                : null,
+            settings.AttributeSources,
+            settings.IgnoresCase);
     }
 
     private GitTreeMerge Merge(CommitNode ours, CommitNode theirs, CancellationToken cancellationToken)

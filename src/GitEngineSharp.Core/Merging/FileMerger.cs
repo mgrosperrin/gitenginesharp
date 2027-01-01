@@ -8,9 +8,9 @@ namespace GitEngineSharp.Merging;
 /// <summary>Merges the versions of a single file: its mode and its content.</summary>
 /// <param name="objects">The objects of the repository, to which the merged contents are added.</param>
 /// <param name="attributes">The attributes of the files.</param>
-/// <param name="options">The options of the merge.</param>
+/// <param name="settings">The settings of the merge.</param>
 /// <param name="input">What is being merged.</param>
-internal sealed class FileMerger(MergeObjects objects, AttributeReader attributes, GitTreeMergeOptions options, TreeMergeInput input)
+internal sealed class FileMerger(MergeObjects objects, AttributeReader attributes, MergeSettings settings, TreeMergeInput input)
 {
     /// <summary>Merges a file that both sides have, with the same type.</summary>
     /// <param name="path">The path that determines the attributes.</param>
@@ -47,7 +47,7 @@ internal sealed class FileMerger(MergeObjects objects, AttributeReader attribute
             return (ancestor.Id, GitTreeConflictKind.Content);
         }
 
-        return options.ContentResolution is { } resolution && !isSubmodule
+        return settings.Options.ContentResolution is { } resolution && !isSubmodule
             ? (resolution == GitConflictResolution.Ours ? ours.Id : theirs.Id, null)
             : (ours.Id, isSubmodule ? GitTreeConflictKind.Submodule : GitTreeConflictKind.Content);
     }
@@ -55,7 +55,7 @@ internal sealed class FileMerger(MergeObjects objects, AttributeReader attribute
     private (ObjectId Id, GitTreeConflictKind? Conflict) MergeText(
         GitPath path, GitFileVersion? @base, GitFileVersion ours, GitFileVersion theirs, bool isMergedAgain, CancellationToken cancellationToken)
     {
-        var driver = MergeDriver.Read(attributes.Get(path), path, options.RepositoryOptions);
+        var driver = MergeDriver.Read(attributes.Get(path), path, settings);
 
         // Something else than a file has no line in common with a file.
         var ancestor = @base is { } version && version.Mode.IsRegular() ? version : (GitFileVersion?)null;
@@ -65,7 +65,7 @@ internal sealed class FileMerger(MergeObjects objects, AttributeReader attribute
                 ancestor is { } known ? Read(known.Id, cancellationToken) : default,
                 Read(ours.Id, cancellationToken),
                 Read(theirs.Id, cancellationToken),
-                options.Whitespace,
+                settings.Options.Whitespace,
                 LineAlgorithm.Histogram,
                 cancellationToken);
             if (merge.Status != GitContentMergeStatus.Binary)
@@ -75,7 +75,7 @@ internal sealed class FileMerger(MergeObjects objects, AttributeReader attribute
         }
 
         return input.IsAncestor ? (ancestor?.Id ?? Write(default), null)
-            : options.ContentResolution is { } resolution ? (resolution == GitConflictResolution.Ours ? ours.Id : theirs.Id, null)
+            : settings.Options.ContentResolution is { } resolution ? (resolution == GitConflictResolution.Ours ? ours.Id : theirs.Id, null)
             : (ours.Id, GitTreeConflictKind.Binary);
     }
 
@@ -90,7 +90,7 @@ internal sealed class FileMerger(MergeObjects objects, AttributeReader attribute
         CancellationToken cancellationToken)
     {
         // The conflicts of an ancestor are kept, since those that see the final result may have solved them in the same way.
-        var resolution = driver.Method == MergeMethod.Union ? GitConflictResolution.Union : input.IsAncestor ? null : options.ContentResolution;
+        var resolution = driver.Method == MergeMethod.Union ? GitConflictResolution.Union : input.IsAncestor ? null : settings.Options.ContentResolution;
         var output = new ArrayBufferWriter<byte>();
         if (resolution is { } given)
         {
@@ -102,7 +102,7 @@ internal sealed class FileMerger(MergeObjects objects, AttributeReader attribute
         var hasSameName = ours.Path == theirs.Path && (@base is null || @base.Value.Path == ours.Path);
         var markers = new GitConflictMarkers
         {
-            Style = options.ConflictStyle,
+            Style = settings.ConflictStyle,
             BaseLabel = GetLabel(input.Labels.Base, @base?.Path ?? path),
             OursLabel = GetLabel(input.Labels.Ours, ours.Path),
             TheirsLabel = GetLabel(input.Labels.Theirs, theirs.Path),

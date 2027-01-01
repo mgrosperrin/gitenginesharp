@@ -6,8 +6,8 @@ namespace GitEngineSharp.Merging;
 /// <summary>Merges trees whose common ancestor is known. What it creates is kept in memory, so that the result can be merged in turn.</summary>
 /// <param name="objects">The objects of the repository, to which the merge adds what it creates.</param>
 /// <param name="attributes">The attributes of the files.</param>
-/// <param name="options">The options of the merge.</param>
-internal sealed class TreeMerger(MergeObjects objects, AttributeReader attributes, GitTreeMergeOptions options)
+/// <param name="settings">The settings of the merge.</param>
+internal sealed class TreeMerger(MergeObjects objects, AttributeReader attributes, MergeSettings settings)
 {
     /// <exception cref="GitFeatureNotSupportedException">An external program should merge a file.</exception>
     /// <exception cref="GitException">An object is missing or corrupted, or there are too many differences.</exception>
@@ -15,8 +15,8 @@ internal sealed class TreeMerger(MergeObjects objects, AttributeReader attribute
     {
         var report = new MergeReport();
         var table = new MergeTable(objects.Repository, input, cancellationToken);
-        var files = new FileMerger(objects, attributes, options, input);
-        var renames = new RenameFinder(objects.Repository, options, input, table, report).Find(cancellationToken);
+        var files = new FileMerger(objects, attributes, settings, input);
+        var renames = new RenameFinder(objects.Repository, settings, input, table, report).Find(cancellationToken);
         new RenameResolver(input, table, files, report).Resolve(renames, cancellationToken);
         var results = new EntryResolver(input, table, files, report).Resolve(cancellationToken);
         var root = new MergedTreeWriter(objects).Write(input.Ours, results, cancellationToken);

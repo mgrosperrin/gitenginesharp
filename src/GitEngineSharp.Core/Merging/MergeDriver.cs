@@ -27,30 +27,42 @@ internal readonly record struct MergeDriver(MergeMethod Method, int MarkerSize)
     /// <summary>Reads the attributes "merge" and "conflict-marker-size".</summary>
     /// <param name="attributes">The attributes of the file.</param>
     /// <param name="path">The file.</param>
-    /// <param name="options">What to do if an external program should merge the file.</param>
+    /// <param name="settings">The settings of the merge.</param>
     /// <exception cref="GitFeatureNotSupportedException">An external program should merge the file, and the options do not ignore it.</exception>
-    public static MergeDriver Read(AttributeSet attributes, GitPath path, GitRepositoryOptions options)
+    public static MergeDriver Read(AttributeSet attributes, GitPath path, MergeSettings settings)
     {
         var size = attributes["conflict-marker-size"] is { State: AttributeState.Value, Text: { } text } ? ParseSize(text) : DefaultMarkerSize;
-        return new MergeDriver(ReadMethod(attributes["merge"], path, options), size);
+        return new MergeDriver(ReadMethod(attributes["merge"], path, settings), size);
     }
 
-    private static MergeMethod ReadMethod(AttributeValue value, GitPath path, GitRepositoryOptions options)
+    private static MergeMethod ReadMethod(AttributeValue value, GitPath path, MergeSettings settings)
     {
-        switch (value)
+        if (value.State is AttributeState.Set or AttributeState.Unset)
         {
-            case { State: AttributeState.Unset } or { State: AttributeState.Value, Text: "binary" }:
-                return MergeMethod.Binary;
-            case { State: AttributeState.Value, Text: "union" }:
-                return MergeMethod.Union;
-            case { State: AttributeState.Value, Text: not "text" }:
-                var support = new OperationSupport(options);
-                support.Require(GitFeature.ExternalDiffOrMergeDriver, $"the attribute 'merge={value.Text}' of '{path}'");
-                support.ThrowIfUnsupported();
-                break;
+            return value.State == AttributeState.Set ? MergeMethod.Text : MergeMethod.Binary;
         }
 
-        return MergeMethod.Text;
+        var isDefault = value.State != AttributeState.Value;
+        if ((isDefault ? settings.DefaultDriver : value.Text) is not { } name)
+        {
+            return MergeMethod.Text;
+        }
+
+        if (settings.IsExternalDriver(name))
+        {
+            var support = new OperationSupport(settings.RepositoryOptions);
+            support.Require(
+                GitFeature.ExternalDiffOrMergeDriver,
+                isDefault ? $"'merge.default={name}', which applies to '{path}'" : $"the attribute 'merge={name}' of '{path}'");
+            support.ThrowIfUnsupported();
+        }
+
+        return name switch
+        {
+            "binary" => MergeMethod.Binary,
+            "union" => MergeMethod.Union,
+            _ => MergeMethod.Text,
+        };
     }
 
     /// <summary>Reads the number at the start of a text. As in Git, anything else gives the default size.</summary>
