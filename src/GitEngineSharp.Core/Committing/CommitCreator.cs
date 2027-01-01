@@ -78,8 +78,7 @@ internal sealed class CommitCreator(GitRepository repository, DiskRepository dis
 
         await objects.WriteAsync(ObjectSource.FromObject(commit), cancellationToken).ConfigureAwait(false);
 
-        // It only learns the IDs of its trees. Whatever happens next, it remains right.
-        locked.Commit(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         state.WriteLastMessage(GitText.PrepareMessage(messages.CleanForEditor(original), nameof(message)));
         var kind = head is null ? " (initial)"
             : amended is not null ? " (amend)"
@@ -93,6 +92,16 @@ internal sealed class CommitCreator(GitRepository repository, DiskRepository dis
         };
         repository.References.Update([update], null, cancellationToken);
         state.Clear();
+        try
+        {
+            // The index stays locked until the end: other programs must not start an operation, such as a merge, in the meantime.
+            locked.Commit(CancellationToken.None);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // It would only have learned the IDs of its trees, which makes the next operations faster: it remains right without them.
+        }
+
         return commit;
     }
 

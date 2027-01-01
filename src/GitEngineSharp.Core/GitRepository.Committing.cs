@@ -94,8 +94,11 @@ public sealed partial class GitRepository
     /// The commit is not possible: conflicts are not resolved, nothing has changed, the message is empty, the author is not known, or another
     /// program has moved the branch. It has not been changed.
     /// </exception>
-    /// <exception cref="IOException">A file cannot be read or written.</exception>
-    /// <exception cref="UnauthorizedAccessException">A file cannot be read or written.</exception>
+    /// <exception cref="IOException">
+    /// A file cannot be read or written. If it is a file of the merge in progress that cannot be deleted, the branch has already moved: compare
+    /// it with its previous position before trying again.
+    /// </exception>
+    /// <exception cref="UnauthorizedAccessException">A file cannot be read, written or deleted, with the same consequences.</exception>
     public async Task<GitCommit> CommitAsync(string? message = null, GitCommitOptions? options = null, CancellationToken cancellationToken = default)
     {
         options ??= new GitCommitOptions();

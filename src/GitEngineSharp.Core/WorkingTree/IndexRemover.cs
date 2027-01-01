@@ -32,7 +32,8 @@ internal sealed class IndexRemover
     /// <exception cref="UnauthorizedAccessException">A file cannot be deleted, with the same consequences.</exception>
     public static void Remove(GitRepository repository, IReadOnlyCollection<GitPath> paths, GitRemoveOptions options, CancellationToken cancellationToken)
     {
-        var selected = paths.Select(WorkingTreePaths.Check).ToList();
+        // With a final "/", only a directory is accepted.
+        var selected = paths.Select(p => (WorkingTreePaths.Check(p), p.Bytes[^1] == '/')).ToList();
         using var locked = IndexFile.Create(repository.Disk!).Lock(cancellationToken);
         StatusReader.CheckSparse(repository.Disk!, locked.Index);
         var remover = new IndexRemover(repository, locked.Index, options);
@@ -47,13 +48,14 @@ internal sealed class IndexRemover
     private static bool IsUnchanged(GitFileStatus status) => status is GitFileStatus.Unchanged or GitFileStatus.NotExamined;
 
     /// <summary>Gives the entries that the paths designate, one for each file.</summary>
-    private List<IndexEntry> Find(List<GitPath> paths)
+    private List<IndexEntry> Find(List<(GitPath Path, bool IsDirectory)> paths)
     {
         var entries = new SortedDictionary<GitPath, IndexEntry>();
         var missing = new List<GitPath>();
-        foreach (var path in paths)
+        foreach (var (path, isDirectory) in paths)
         {
             var entry = WorkingTreePaths.FindEntry(_index, path);
+            entry = isDirectory && entry is { Mode: not GitFileMode.Submodule } ? null : entry;
             var inside = _index.GetEntries(path);
             if (entry is not null)
             {

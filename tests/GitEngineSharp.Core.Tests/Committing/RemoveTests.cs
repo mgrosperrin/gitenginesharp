@@ -34,6 +34,7 @@ public sealed class RemoveTests : IDisposable
     [InlineData(true, true, "dir")]
     [InlineData(true, true, "dir/deep/", "dir/a")]
     [InlineData(false, false, "untracked")]
+    [InlineData(false, false, "clean/")]
     [InlineData(false, false, "clean", "missing")]
     [InlineData(false, false, "clean", "both")]
     public async Task Changes_that_would_be_lost_are_refused_like_Git(bool isAcceptedInIndex, bool isAccepted, params string[] paths)

@@ -71,8 +71,35 @@ public sealed class CommitTests : IDisposable
             "\u00e9\u00a0\n\u2028", " #x\n", "a\n\n#\n\nb",
         })
         {
-            await _twin.CommitAsync(message, Empty);
+            // Git 2.53 and later also remove the line that would end the message in an editor, but only with this deprecated value.
+            if (marker != "auto" || !message.Contains(">8", StringComparison.Ordinal))
+            {
+                await _twin.CommitAsync(message, Empty);
+            }
         }
+    }
+
+    [Fact]
+    public async Task Index_stays_locked_until_the_branch_has_moved()
+    {
+        _twin.Git("config", "core.filesRefLockTimeout", "60000");
+        _twin.Reopen();
+        _twin.Write("f", "1");
+        _twin.Git("add", "f");
+        var directory = Path.Join(_twin.Mine.Path, ".git");
+        var branchLock = Path.Join(directory, "refs", "heads", "main.lock");
+        await File.WriteAllTextAsync(branchLock, "", Token);
+        var commit = Task.Run(() => _twin.Repository.CommitAsync("m", cancellationToken: Token), Token);
+        var message = Path.Join(directory, "COMMIT_EDITMSG");
+        while (!File.Exists(message) && !commit.IsCompleted)
+        {
+            await Task.Delay(10, Token);
+        }
+
+        Assert.True(File.Exists(Path.Join(directory, "index.lock")));
+        File.Delete(branchLock);
+        await commit;
+        Assert.False(File.Exists(Path.Join(directory, "index.lock")));
     }
 
     [Fact]
