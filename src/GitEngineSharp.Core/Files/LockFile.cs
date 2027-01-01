@@ -62,7 +62,7 @@ internal sealed class LockFile : IDisposable
         for (var maxDelay = 2; ; maxDelay = Math.Min(2 * maxDelay, MaxDelay))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Create(path + ".lock", options) is { } content)
+            if (FileRetry.Run(() => Create(path + ".lock", options)) is { } content)
             {
                 return new LockFile(path, content);
             }

@@ -147,7 +147,7 @@ internal sealed record RepositoryLocation(
 
         // Git reads no more than this.
         var buffer = new byte[256];
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var file = FileRetry.OpenRead(path);
         var content = buffer.AsSpan(0, file.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false));
         if (content.StartsWith("ref:"u8))
         {

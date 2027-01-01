@@ -99,7 +99,7 @@ internal static class IgnoreFile
     {
         try
         {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var file = FileRetry.OpenRead(path);
             using var content = new MemoryStream();
             var buffer = new byte[4096];
             int read;

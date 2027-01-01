@@ -61,7 +61,7 @@ internal sealed class ConfigurationLoader
         try
         {
             // The size is not known in advance if the path designates a device.
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var file = FileRetry.OpenRead(path);
             using var content = new MemoryStream();
             var buffer = new byte[4096];
             int read;
@@ -137,7 +137,7 @@ internal sealed class ConfigurationLoader
     {
         try
         {
-            using var file = File.OpenRead(path);
+            using var file = FileRetry.OpenRead(path);
             return true;
         }
         catch (UnauthorizedAccessException)

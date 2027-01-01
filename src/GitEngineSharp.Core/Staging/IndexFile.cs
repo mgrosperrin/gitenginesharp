@@ -33,7 +33,7 @@ internal sealed class IndexFile(string path, GitHashAlgorithm algorithm)
                 throw new GitInvalidDataException("The index is empty.");
             }
 
-            file = new FileStream(info.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0);
+            file = FileRetry.OpenRead(info.FullName, bufferSize: 0);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {

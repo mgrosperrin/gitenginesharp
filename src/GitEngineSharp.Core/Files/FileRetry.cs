@@ -8,6 +8,10 @@ internal static class FileRetry
 {
     private const int MaxAttempts = 10;
 
+    /// <summary>Opens a file that another program can replace or delete at any time. What was opened can still be read.</summary>
+    public static FileStream OpenRead(string path, int bufferSize = 4096) =>
+        Run(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize));
+
     public static void Run(Action action) => Run(() =>
     {
         action();

@@ -102,7 +102,7 @@ internal sealed record AttributeSources
     /// <summary>Reads a file, or returns null if it is too large for Git. Its size can change in the meantime.</summary>
     private static byte[]? ReadBounded(string path)
     {
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var file = FileRetry.OpenRead(path);
         using var content = new MemoryStream();
         var buffer = new byte[4096];
         int read;
