@@ -48,7 +48,7 @@ internal static class OperationFinder
         }
 
         FileOwner.ThrowIfNotOrdinaryFile(path);
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var file = FileRetry.OpenRead(path);
         var buffer = new byte[MaxCommandLength];
         var text = Encoding.UTF8.GetString(buffer.AsSpan(0, file.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false)));
         return text.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() switch

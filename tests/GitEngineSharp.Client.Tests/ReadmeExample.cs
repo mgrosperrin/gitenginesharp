@@ -120,6 +120,23 @@ internal static class ReadmeExample
         // </status>
     }
 
+    public static void ReadVersion(string path, CancellationToken cancellationToken)
+    {
+        // <version>
+        using var project = GitRepository.Open(path);
+        var head = project.Head;
+        var options = new GitNearestTagOptions
+        {
+            IncludesLightweightTags = true,
+            Filter = t => t.Name.ToString().StartsWith("refs/tags/v", StringComparison.Ordinal),
+        };
+        var nearest = project.FindNearestTag(head.TargetId!.Value, options, cancellationToken);
+        Console.WriteLine(nearest is null ? "No version yet" : $"{nearest.Tag.Name}, {nearest.Distance} commits ago");
+        Console.WriteLine(head.SymbolicTarget?.ToString() ?? "No current branch");
+
+        // </version>
+    }
+
     public static async Task CommitAsync(GitRepository repository, GitRemote origin, CancellationToken cancellationToken)
     {
         // <commit>

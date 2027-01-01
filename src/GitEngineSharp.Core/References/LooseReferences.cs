@@ -133,7 +133,7 @@ internal sealed class LooseReferences(RepositoryLocation location, GitHashAlgori
     {
         // Git formerly wrote symbolic references as links. Their target is a name, not the path of a file.
         const string References = "refs/";
-        if (new FileInfo(path).LinkTarget is { } link
+        if (FileRetry.Run(() => new FileInfo(path).LinkTarget) is { } link
             && link.StartsWith(References, StringComparison.Ordinal)
             && new GitPath(link) is var target
             && ReferenceFile.Find(location, target) is not null)

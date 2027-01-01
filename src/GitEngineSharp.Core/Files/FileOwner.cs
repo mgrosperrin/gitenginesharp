@@ -43,7 +43,9 @@ internal static class FileOwner
     /// <summary>Checks that opening a file cannot block forever. Unlike <see cref="IsOrdinaryFile"/>, accepts any size and a link.</summary>
     /// <exception cref="FileNotFoundException">The file does not exist, or is a directory.</exception>
     /// <exception cref="GitInvalidDataException">This is not an ordinary file.</exception>
-    public static void ThrowIfNotOrdinaryFile(string path)
+    public static void ThrowIfNotOrdinaryFile(string path) => FileRetry.Run(() => CheckOrdinaryFile(path));
+
+    private static void CheckOrdinaryFile(string path)
     {
         // Only pipes and devices have no length, besides empty files. Most of the time, this avoids a slower check.
         var file = new FileInfo(path);
