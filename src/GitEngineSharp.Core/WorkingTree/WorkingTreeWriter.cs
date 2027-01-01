@@ -184,7 +184,17 @@ internal sealed class WorkingTreeWriter(string root)
         }
         else if (contents.IsLink(entry))
         {
-            CreateLink(path, contents.ReadTarget(entry, cancellationToken));
+            var target = contents.ReadTarget(entry, cancellationToken);
+
+            // Only Windows distinguishes the two kinds of links.
+            if (OperatingSystem.IsWindows() && IsLinkToDirectory(entry.Path, target))
+            {
+                Directory.CreateSymbolicLink(path, target);
+            }
+            else
+            {
+                File.CreateSymbolicLink(path, target);
+            }
         }
         else
         {
@@ -216,17 +226,44 @@ internal sealed class WorkingTreeWriter(string root)
         }
     }
 
-    private static void CreateLink(string path, string target)
+    /// <summary>
+    /// Whether the target of a link is a directory of the working tree. Nothing else is looked at, nor what is behind another link: the target
+    /// comes from the repository, and Windows would send the identity of the user to the server of a path such as "//server/share".
+    /// </summary>
+    /// <param name="link">The path of the link.</param>
+    /// <param name="target">Its target.</param>
+    internal bool IsLinkToDirectory(GitPath link, string target)
     {
-        // Only Windows distinguishes the two kinds of links.
-        if (OperatingSystem.IsWindows() && Directory.Exists(Path.Combine(Path.GetDirectoryName(path)!, target)))
+        target = target.Replace('\\', '/');
+        if (target.StartsWith('/') || target.Contains(':', StringComparison.Ordinal))
         {
-            Directory.CreateSymbolicLink(path, target);
+            return false;
         }
-        else
+
+        var current = link.GetDirectory();
+        foreach (var name in target.Split('/'))
         {
-            File.CreateSymbolicLink(path, target);
+            switch (name)
+            {
+                case "" or ".":
+                    break;
+                case ".." when current.IsEmpty:
+                    return false;
+                case "..":
+                    current = current.GetDirectory();
+                    break;
+                default:
+                    current = current.IsEmpty ? name : $"{current}/{name}";
+                    if (ReadState(current)?.Mode != GitFileMode.Directory)
+                    {
+                        return false;
+                    }
+
+                    break;
+            }
         }
+
+        return true;
     }
 
     /// <summary>Creates the directories that are missing. What takes their place is deleted, if this is allowed.</summary>

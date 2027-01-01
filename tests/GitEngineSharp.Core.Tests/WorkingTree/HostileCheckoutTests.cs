@@ -1,6 +1,7 @@
 using System.Text;
 using GitEngineSharp.Core.Tests.Staging;
 using GitEngineSharp.Tests;
+using GitEngineSharp.WorkingTree;
 
 namespace GitEngineSharp.Core.Tests.WorkingTree;
 
@@ -43,6 +44,39 @@ public sealed class HostileCheckoutTests
 
             await CheckRefusedAsync<GitException>(git, tree);
         }
+    }
+
+    [Fact]
+    public async Task Name_that_is_too_long_is_refused_before_any_change()
+    {
+        using var git = CheckoutSample.Create();
+        git.Commit(("removed", "1"));
+        var blob = WriteBlob(git, "x");
+        var tree = WriteTree(git, ("100644", "b", blob), ("40000", "d", WriteTree(git, ("100644", new string('n', 300), blob))));
+        await CheckRefusedAsync<GitException>(git, tree);
+    }
+
+    [Theory]
+    [InlineData("dir", true)]
+    [InlineData("./dir/../dir/", true)]
+    [InlineData("dir\\deep", true)]
+    [InlineData("file", false)]
+    [InlineData("missing", false)]
+    [InlineData("link", false)]
+    [InlineData("link/deep", false)]
+    [InlineData("../outside", false)]
+    [InlineData("/", false)]
+    [InlineData("//server/share", false)]
+    [InlineData("\\\\server\\share", false)]
+    [InlineData("\\\\?\\UNC\\server\\share", false)]
+    [InlineData("c:dir", false)]
+    public void Kind_of_a_link_is_found_without_leaving_the_working_directory(string target, bool isDirectory)
+    {
+        using var git = CheckoutSample.Create();
+        git.WriteFile("dir/deep/file", "1");
+        git.WriteFile("file", "1");
+        Directory.CreateSymbolicLink(Path.Join(git.Path, "link"), "dir");
+        Assert.Equal(isDirectory, new WorkingTreeWriter(git.Path).IsLinkToDirectory("new", target));
     }
 
     [Theory]

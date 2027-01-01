@@ -46,6 +46,23 @@ public sealed class LocalReferenceTests
     }
 
     [Fact]
+    public async Task Error_says_that_a_branch_was_changed_without_its_settings()
+    {
+        using var git = CheckoutSample.Create();
+        git.Commit(("a", "1"));
+        git.Git("config", "branch.autoSetupMerge", "always");
+        git.Git("config", "branch.old.description", "x");
+        git.Git("branch", "--no-track", "old");
+        await File.WriteAllTextAsync(Path.Join(git.Path, ".git", "config.lock"), "", Token);
+        using var repository = git.OpenRepository();
+        Assert.Contains("'refs/heads/a' was created", Assert.Throws<GitException>(() => repository.CreateBranch("a", cancellationToken: Token)).Message, StringComparison.Ordinal);
+        Assert.Contains("'refs/heads/old' was deleted", Assert.Throws<GitException>(() => repository.DeleteBranch("old", cancellationToken: Token)).Message, StringComparison.Ordinal);
+        var error = await Assert.ThrowsAsync<GitException>(() => repository.SwitchAsync("b", new GitSwitchOptions { CreatesBranch = true }, Token));
+        Assert.Contains("'refs/heads/b' was created", error.Message, StringComparison.Ordinal);
+        Assert.Equal("refs/heads/b", git.Git("symbolic-ref", "HEAD"));
+    }
+
+    [Fact]
     public async Task Tags_are_those_of_Git()
     {
         using var git = CheckoutSample.Create();

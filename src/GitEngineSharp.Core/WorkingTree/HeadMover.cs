@@ -52,7 +52,7 @@ internal sealed class HeadMover(GitRepository repository)
         // Like Git, looks at neither the index nor the files if the commit stays the same.
         var result = Move(
             update, LocalReferences.GetShortName(branch), startPoint is null && !discardsChanges ? null : commitId, discardsChanges, creation is null ? [] : [creation], cancellationToken);
-        tracking?.Write(_disk.Configuration);
+        LocalReferences.Configure(branch, "created", () => tracking?.Write(_disk.Configuration));
         return result;
     }
 

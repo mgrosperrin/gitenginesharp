@@ -54,7 +54,8 @@ public sealed partial class GitRepository
     /// </exception>
     /// <exception cref="GitException">
     /// The branch does not exist, or already exists if it must be created; another worktree uses it; a merge or another operation is in
-    /// progress; or something in the repository is invalid, such as a name that is not possible on this system. Nothing was changed.
+    /// progress; or something in the repository is invalid, such as a name that is not possible on this system. Nothing was changed, unless the
+    /// message says that the branch was created but that its settings could not be changed.
     /// </exception>
     /// <exception cref="IOException">A file cannot be read or changed.</exception>
     /// <exception cref="UnauthorizedAccessException">A file cannot be read or changed.</exception>
@@ -148,7 +149,8 @@ public sealed partial class GitRepository
     /// <exception cref="ArgumentException">The name is not valid for a branch.</exception>
     /// <exception cref="GitFeatureNotSupportedException">See <see cref="IsReferenceChangeSupported"/>.</exception>
     /// <exception cref="GitException">
-    /// The branch already exists or its name conflicts with another one, or the commit does not exist. Nothing was changed.
+    /// The branch already exists or its name conflicts with another one, or the commit does not exist. Nothing was changed, unless the message
+    /// says that the branch was created but that its settings could not be changed.
     /// </exception>
     /// <exception cref="IOException">A file cannot be written.</exception>
     /// <exception cref="UnauthorizedAccessException">A file cannot be written.</exception>
@@ -171,7 +173,8 @@ public sealed partial class GitRepository
     /// See <see cref="IsReferenceChangeSupported"/>, or <see cref="IsHistorySupported"/> if the deletion is not forced.
     /// </exception>
     /// <exception cref="GitException">
-    /// The branch does not exist, is not merged, or is that of a worktree. Nothing was changed.
+    /// The branch does not exist, is not merged, or is that of a worktree. Nothing was changed, unless the message says that the branch was
+    /// deleted but that its settings could not be.
     /// </exception>
     /// <exception cref="IOException">A file cannot be written.</exception>
     /// <exception cref="UnauthorizedAccessException">A file cannot be written.</exception>

@@ -41,6 +41,11 @@ internal sealed class RestoreSelection
     /// <summary>Whether an entry must be restored.</summary>
     public bool Contains(IndexEntry entry)
     {
+        if (_isWhole && _paths.Count == 0)
+        {
+            return true;
+        }
+
         // Several paths can designate the same entry: each of them is used.
         var isSelected = Use(entry.Path) | (entry.Mode == GitFileMode.Submodule && UseDirectory(entry.Path));
         for (var directory = entry.Path.GetDirectory(); !directory.IsEmpty; directory = directory.GetDirectory())

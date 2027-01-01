@@ -469,6 +469,11 @@ internal sealed class TreeCheckout
                 throw new GitException($"Windows does not allow a file with the name '{Show(entry.Path)}'.");
             }
 
+            if (!FileNames.HasPossibleLength(_disk.WorkTree!, entry.Path))
+            {
+                throw new GitException($"The path '{Show(entry.Path)}' is too long for this system.");
+            }
+
             plan.Contents!.Check(entry, support, cancellationToken);
         }
 

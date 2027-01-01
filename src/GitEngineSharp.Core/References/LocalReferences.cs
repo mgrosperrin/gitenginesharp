@@ -45,7 +45,21 @@ internal static class LocalReferences
         var tracking = startPoint is null && repository.Configuration is { } configuration ? BranchTracking.Find(configuration, name, head) : null;
         var origin = startPoint is null ? GetShortName(head.SymbolicTarget ?? "HEAD") : start.ToString();
         repository.References.Update([CreateBranchUpdate(repository, name, commitId, origin)], null, cancellationToken);
-        tracking?.Write(repository.Configuration!);
+        Configure(name, "created", () => tracking?.Write(repository.Configuration!));
+    }
+
+    /// <summary>Changes the settings of a branch that has just been changed itself. A failure must say that it was.</summary>
+    /// <exception cref="GitException">The settings cannot be changed.</exception>
+    public static void Configure(GitPath branch, string change, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
+        {
+            throw new GitException($"The branch '{Show(branch)}' was {change}, but its settings in the configuration could not be changed. {e.Message}", e);
+        }
     }
 
     public static void CreateTag(GitRepository repository, GitPath name, ObjectId targetId, CancellationToken cancellationToken)
@@ -90,7 +104,7 @@ internal static class LocalReferences
                 .Select(e => e.Key)
                 .Distinct()
                 .ToList();
-            keys.ForEach(k => configuration.Remove(k));
+            Configure(name, "deleted", () => keys.ForEach(k => configuration.Remove(k)));
         }
     }
 
