@@ -19,7 +19,7 @@ internal sealed class TrackedPaths
             var entries = new List<IndexEntry>(index.Entries.Length);
             foreach (var entry in index.Entries)
             {
-                entries.Add(entry with { Path = Fold(entry.Path) });
+                entries.Add(entry with { Path = FoldCase(entry.Path) });
             }
 
             entries.Sort((x, y) => x.Path.CompareTo(y.Path) is var order and not 0 ? order : x.Stage - y.Stage);
@@ -45,13 +45,9 @@ internal sealed class TrackedPaths
     /// <summary>Whether a directory contains a tracked file.</summary>
     public bool ContainsDirectory(GitPath path) => !_index.GetEntries(Fold(path)).IsEmpty;
 
-    private GitPath Fold(GitPath path)
+    /// <summary>Gives the lower case of the ASCII letters of a path.</summary>
+    public static GitPath FoldCase(GitPath path)
     {
-        if (!_ignoreCase)
-        {
-            return path;
-        }
-
         var folded = path.Bytes.ToArray();
         foreach (ref var value in folded.AsSpan())
         {
@@ -60,4 +56,6 @@ internal sealed class TrackedPaths
 
         return new GitPath(folded);
     }
+
+    private GitPath Fold(GitPath path) => _ignoreCase ? FoldCase(path) : path;
 }

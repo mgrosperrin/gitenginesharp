@@ -101,7 +101,7 @@ internal sealed class ContentComparer
     }
 
     /// <summary>Whether the file has a filter that is not supported, even if the options ignore it.</summary>
-    private static bool HasFilter(FileConversion conversion, bool isStoredAsIs)
+    public static bool HasFilter(FileConversion conversion, bool isStoredAsIs)
     {
         var support = new OperationSupport(new GitRepositoryOptions());
         conversion.CheckAdd(support, isStoredAsIs);
@@ -109,7 +109,7 @@ internal sealed class ContentComparer
     }
 
     /// <summary>Counts what tells whether a file is a text. The rest is not read once it would change nothing.</summary>
-    private static TextStatistics Measure(FileStream stream, byte[] buffer, int read, CancellationToken cancellationToken)
+    public static TextStatistics Measure(FileStream stream, byte[] buffer, int read, CancellationToken cancellationToken)
     {
         var counter = new TextCounter();
         while (read > 0 && !counter.IsDecided)
@@ -124,7 +124,7 @@ internal sealed class ContentComparer
 
     /// <summary>Computes the ID of a file as it is.</summary>
     /// <returns>The ID, or null if the file is being changed.</returns>
-    private static ObjectId? ComputeId(FileStream stream, byte[] buffer, int read, GitHashAlgorithm algorithm, CancellationToken cancellationToken)
+    public static ObjectId? ComputeId(FileStream stream, byte[] buffer, int read, GitHashAlgorithm algorithm, CancellationToken cancellationToken)
     {
         var length = stream.Length;
         Span<byte> header = stackalloc byte[ObjectHeader.MaxLength];
@@ -192,7 +192,9 @@ internal sealed class ContentComparer
         return false;
     }
 
-    private FileConversion CreateConversion(GitPath path)
+    /// <summary>Tells how a file is converted.</summary>
+    /// <exception cref="GitInvalidDataException">The attributes of the file are invalid.</exception>
+    public FileConversion CreateConversion(GitPath path)
     {
         AttributeSet attributes;
         lock (_attributesLock)

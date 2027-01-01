@@ -77,10 +77,13 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 | Git LFS (`filter=lfs`), even if LFS is not installed. Adding a pointer is accepted | Checkout, add, in-memory commit, status of a file that may have changed | **Yes** | Content is read and written as is: pointer on checkout, full file stored in Git on add |
 | Other external filter. In memory, any name; on disk, only if the configuration defines a command for the operation or declares the filter as required | Checkout, add, in-memory commit, status of a file that may have changed | **Yes** | Content not transformed, even if the filter is declared as required |
 | `working-tree-encoding` with an encoding that .NET lacks or converts differently from Git, such as SHIFT-JIS | Checkout, add, status of a file that may have changed | No | |
-| Active hook that the operation should trigger | Commit, merge, rebase, checkout, fetch, push | **Yes** | Hook not run |
+| Active hook that the operation should trigger | Add, remove, commit, merge, rebase, checkout, fetch, push | **Yes** | Hook not run |
 | External diff or merge driver | Diff, merge, rebase | **Yes** | Built-in engine used |
 | Signature required but no signing function supplied | Commit, tag, rebase | **Yes** | Object created without a signature |
-| Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading, status | **Yes** | Original objects used |
+| Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading, status, remove, commit | **Yes** | Original objects used |
+| `i18n.commitEncoding` other than UTF-8, or changes set aside by `git merge --autostash` | Commit | No | |
+| `notes.rewriteRef` | Amending a commit | No | |
+| Submodule whose files must be deleted | Remove, unless only the index changes | No | |
 | Partial clone, sparse checkout, split or sparse index | Those whose result depends on it | No | |
 | Unsupported rebase instruction, such as `exec` | Resuming the rebase | No | |
 | Unknown extension or format version | Opening the repository | No | |

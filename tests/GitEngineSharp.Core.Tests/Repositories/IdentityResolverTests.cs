@@ -49,6 +49,39 @@ public sealed class IdentityResolverTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("user.name=U;user.email=u@x;author.name=A;author.email=a@x;committer.name=C")]
+    [InlineData("user.name=U;user.email=u@x;committer.name=C;committer.email=c@x", "GIT_COMMITTER_NAME=N")]
+    [InlineData("author.name=A;user.useConfigOnly=true")]
+    [InlineData("user.name=U", "GIT_AUTHOR_EMAIL=e@x", "GIT_AUTHOR_DATE=@1600000000 -0130")]
+    [InlineData("user.name=U;user.email=u@x", "GIT_AUTHOR_NAME=")]
+    [InlineData("user.name=U;user.email=u@x", "GIT_AUTHOR_DATE=nonsense")]
+    public void Author_is_the_same_as_with_Git(string settings, params string[] variables)
+    {
+        foreach (var setting in settings.Split(';').Select(s => s.Split('=')))
+        {
+            _git.Git("config", setting[0], setting[1]);
+        }
+
+        var environment = new Dictionary<string, string> { ["GIT_AUTHOR_DATE"] = TestRepository.Date };
+        foreach (var variable in variables.Select(v => v.Split('=', 2)))
+        {
+            environment[variable[0]] = variable[1];
+        }
+
+        var (exitCode, expected) = RunGit(environment, "GIT_AUTHOR_IDENT");
+        var resolver = CreateResolver(environment);
+        if (exitCode != 0)
+        {
+            Assert.Throws<GitException>(resolver.GetAuthor);
+        }
+        else
+        {
+            var identity = resolver.GetAuthor();
+            Assert.StartsWith($"{identity.Name} <{identity.Email}> {identity.UnixTimeSeconds} ", expected, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void History_of_references_accepts_a_guessed_identity()
     {
@@ -63,10 +96,10 @@ public sealed class IdentityResolverTests : IDisposable
 
     public void Dispose() => _git.Dispose();
 
-    private (int ExitCode, string Output) RunGit(Dictionary<string, string> variables)
+    private (int ExitCode, string Output) RunGit(Dictionary<string, string> variables, string name = "GIT_COMMITTER_IDENT")
     {
         // The default identity of the tests is not wanted here.
-        var start = new System.Diagnostics.ProcessStartInfo("git", ["var", "GIT_COMMITTER_IDENT"])
+        var start = new System.Diagnostics.ProcessStartInfo("git", ["var", name])
         {
             WorkingDirectory = _git.Path,
             RedirectStandardInput = true,
@@ -74,16 +107,16 @@ public sealed class IdentityResolverTests : IDisposable
             RedirectStandardError = true,
             StandardOutputEncoding = System.Text.Encoding.UTF8,
         };
-        foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) || k == "EMAIL").ToList())
+        foreach (var variable in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) || k == "EMAIL").ToList())
         {
-            start.Environment.Remove(name);
+            start.Environment.Remove(variable);
         }
 
         start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
         start.Environment["GIT_CONFIG_GLOBAL"] = Path.Join(_git.Root, "empty.config");
-        foreach (var (name, value) in variables)
+        foreach (var (variable, value) in variables)
         {
-            start.Environment[name] = value;
+            start.Environment[variable] = value;
         }
 
         using var process = System.Diagnostics.Process.Start(start)!;

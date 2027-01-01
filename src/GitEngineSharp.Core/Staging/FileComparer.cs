@@ -60,6 +60,7 @@ internal sealed class FileComparer
         // Without a size, the entry was not compared with the file, unless the content is really empty.
         var isSame = (known.Size != 0 || entry.Id == GetEmptyBlob(entry.Id.Algorithm))
             && known.ModificationSeconds == current.ModificationSeconds
+            && HasSameFraction(known.ModificationNanoseconds, current.ModificationNanoseconds)
             && (!_trustsChangeTime || known.ChangeSeconds == current.ChangeSeconds)
             && !index.IsRacy(entry);
         return isSame ? FileComparison.Same : FileComparison.Unknown;
@@ -82,6 +83,15 @@ internal sealed class FileComparer
             _ => _trustsExecutableBit ? actual : GitFileMode.File,
         };
     }
+
+    /// <summary>
+    /// Compares what follows the seconds, with the precision of .NET. Git can see through other properties, such as the inode, that a file was
+    /// replaced during the second in which it was added. It then relies on them, and nothing else would show the change here.
+    /// </summary>
+    /// <param name="known">The nanoseconds of the index, or zero if the program that wrote it does not store them.</param>
+    /// <param name="current">The nanoseconds of the file.</param>
+    private static bool HasSameFraction(uint known, uint current) =>
+        known == 0 || known / TimeSpan.NanosecondsPerTick == current / TimeSpan.NanosecondsPerTick;
 
     private static ObjectId GetEmptyBlob(GitHashAlgorithm algorithm) => algorithm == GitHashAlgorithm.Sha1 ? EmptyBlobs.Sha1 : EmptyBlobs.Sha256;
 

@@ -21,24 +21,31 @@ internal sealed class IdentityResolver(GitConfiguration configuration, Func<stri
     /// Whether to refuse an identity that Git would not write in a commit. For the history of references, Git accepts anything.
     /// </param>
     /// <exception cref="GitException">The identity is not known, or a variable is invalid.</exception>
-    public GitIdentity GetCommitter(bool isStrict)
+    public GitIdentity GetCommitter(bool isStrict) => Get("committer", isStrict);
+
+    /// <summary>Gives the author of a new commit, in the same way.</summary>
+    /// <exception cref="GitException">The identity is not known, or a variable is invalid.</exception>
+    public GitIdentity GetAuthor() => Get("author", isStrict: true);
+
+    private GitIdentity Get(string role, bool isStrict)
     {
-        var name = Clean(getVariable("GIT_COMMITTER_NAME") ?? GetSetting("name") ?? Guess("name", Environment.UserName, isStrict));
+        var prefix = $"GIT_{role.ToUpperInvariant()}";
+        var name = Clean(getVariable($"{prefix}_NAME") ?? GetSetting(role, "name") ?? Guess("name", Environment.UserName, isStrict));
         if (name.Length == 0)
         {
-            name = isStrict ? throw new GitException($"The name of the committer is empty. {Advice}") : Environment.UserName;
+            name = isStrict ? throw new GitException($"The name of the {role} is empty. {Advice}") : Environment.UserName;
         }
 
-        var email = getVariable("GIT_COMMITTER_EMAIL")
-            ?? GetSetting("email")
-            ?? (getVariable("EMAIL") is { Length: > 0 } general ? Guess("email", general, isStrict) : Guess("email", GuessEmail(isStrict), isStrict));
-        var date = GetDate(getVariable("GIT_COMMITTER_DATE"));
+        var email = getVariable($"{prefix}_EMAIL")
+            ?? GetSetting(role, "email")
+            ?? (getVariable("EMAIL") is { Length: > 0 } general ? Guess("email", general, isStrict) : Guess("email", GuessEmail(role, isStrict), isStrict));
+        var date = GetDate($"{prefix}_DATE");
         return new GitIdentity(name, Clean(email), date.ToUnixTimeSeconds(), (int)date.Offset.TotalMinutes);
     }
 
-    private static DateTimeOffset GetDate(string? text)
+    private DateTimeOffset GetDate(string variable)
     {
-        if (string.IsNullOrEmpty(text))
+        if (getVariable(variable) is not { Length: > 0 } text)
         {
             return DateTimeOffset.Now;
         }
@@ -57,15 +64,15 @@ internal sealed class IdentityResolver(GitConfiguration configuration, Func<stri
             && date.ToUnixTimeSeconds() >= 0
             ? date
             : throw new GitException(
-                $"The value '{UntrustedText.Neutralize(text)}' of GIT_COMMITTER_DATE is not supported. Use for instance '2005-04-07T22:13:13+02:00'.");
+                $"The value '{UntrustedText.Neutralize(text)}' of {variable} is not supported. Use for instance '2005-04-07T22:13:13+02:00'.");
     }
 
-    private static string GuessEmail(bool isStrict)
+    private static string GuessEmail(string role, bool isStrict)
     {
         // Git would also ask the network for the full name of the computer.
         var computer = ConfigurationSources.ReadHostName();
         return computer.Contains('.', StringComparison.Ordinal) ? $"{Environment.UserName}@{computer}"
-            : isStrict ? throw new GitException($"The email address of the committer is not known. {Advice}")
+            : isStrict ? throw new GitException($"The email address of the {role} is not known. {Advice}")
             : $"{Environment.UserName}@{computer}.(none)";
     }
 
@@ -73,7 +80,7 @@ internal sealed class IdentityResolver(GitConfiguration configuration, Func<stri
     private static string Clean(string text) =>
         new GitIdentity("x", string.Concat(text.Where(c => c is not ('<' or '>' or '\n' or '\0'))), DateTimeOffset.UnixEpoch).Email;
 
-    private string? GetSetting(string key) => configuration.GetString($"committer.{key}") ?? configuration.GetString($"user.{key}");
+    private string? GetSetting(string role, string key) => configuration.GetString($"{role}.{key}") ?? configuration.GetString($"user.{key}");
 
     private string Guess(string key, string value, bool isStrict) => isStrict && configuration.GetBoolean("user.useConfigOnly") == true
         ? throw new GitException($"'user.{key}' is not set, and 'user.useConfigOnly' forbids guessing it.")

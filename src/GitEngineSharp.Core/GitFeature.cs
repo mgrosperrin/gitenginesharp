@@ -69,4 +69,12 @@ public enum GitFeature
 
     /// <summary>A remote repository whose configured URL is not encrypted, unless the application accepts it.</summary>
     UnencryptedTransport,
+
+    /// <summary>
+    /// What changes how Git creates a commit, such as "i18n.commitEncoding", or the changes that "git merge --autostash" has set aside.
+    /// </summary>
+    CommitSetting,
+
+    /// <summary>An operation on the files or on the settings of a submodule.</summary>
+    Submodule,
 }

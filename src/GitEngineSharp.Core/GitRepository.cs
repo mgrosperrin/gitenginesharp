@@ -23,7 +23,7 @@ namespace GitEngineSharp;
 /// besides the exceptions of each method, reading can then give an <see cref="IOException"/> or an <see cref="UnauthorizedAccessException"/>.
 /// </para>
 /// </remarks>
-public sealed class GitRepository : IDisposable
+public sealed partial class GitRepository : IDisposable
 {
     internal GitRepository(GitHashAlgorithm algorithm)
         : this(new MemoryObjectStore(algorithm))

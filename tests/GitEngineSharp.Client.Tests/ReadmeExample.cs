@@ -108,4 +108,18 @@ internal static class ReadmeExample
 
         // </status>
     }
+
+    public static async Task CommitAsync(GitRepository repository, GitRemote origin, CancellationToken cancellationToken)
+    {
+        // <commit>
+        if (repository.IsAddSupported && repository.IsCommitSupported && !repository.GetStatus(cancellationToken: cancellationToken).IsClean)
+        {
+            await repository.AddAllAsync(cancellationToken: cancellationToken);
+            var commit = await repository.CommitAsync("Describe the change", cancellationToken: cancellationToken);
+            var sent = await origin.PushAsync(repository, "main", cancellationToken: cancellationToken);
+            Console.WriteLine($"{commit.Id} {sent.Status}");
+        }
+
+        // </commit>
+    }
 }
