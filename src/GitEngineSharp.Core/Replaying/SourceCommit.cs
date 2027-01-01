@@ -48,17 +48,24 @@ internal sealed class SourceCommit
             return commit.Content.Span;
         }
 
-        var encoding = WorkingTreeEncoding.Find(name) ?? throw new GitFeatureNotSupportedException(
-            GitFeature.CommitSetting, $"the encoding '{UntrustedText.Neutralize(name)}' of the commit {commit.Id}", "Its message could differ from the one that Git would write.");
+        var encoding = WorkingTreeEncoding.Find(name) ?? throw CreateError();
         try
         {
             return encoding.ToRepository(commit.Content).Span;
+        }
+        catch (GitInvalidDataException) when (name.Equals("CP932", StringComparison.OrdinalIgnoreCase))
+        {
+            // .NET refuses some bytes that Git converts.
+            throw CreateError();
         }
         catch (GitInvalidDataException)
         {
             // Git also leaves it as it is.
             return commit.Content.Span;
         }
+
+        GitFeatureNotSupportedException CreateError() => new(
+            GitFeature.CommitSetting, $"the encoding '{UntrustedText.Neutralize(name)}' of the commit {commit.Id}", "Its message could differ from the one that Git would write.");
     }
 
     private static string RemoveFirstEmptyLines(string message)

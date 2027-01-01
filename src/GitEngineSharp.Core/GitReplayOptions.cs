@@ -43,7 +43,8 @@ public sealed record GitReplayOptions
 
     /// <summary>
     /// How to merge, or null for the configuration of the repository, then the default options of Git. By default, the labels are those of Git:
-    /// "HEAD" for the commit that receives the changes, and the short ID and the title of the other ones.
+    /// "HEAD" for the commit that receives the changes, and the short ID and the title of the other ones. Unlike in Git, the ID always has 7
+    /// digits and the title at most 4,096 characters: files with conflict markers, and thus the merged tree, can differ.
     /// </summary>
     public GitTreeMergeOptions? Merge { get; init; }
 }

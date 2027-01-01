@@ -282,15 +282,16 @@ public sealed class CommitReplayTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Shift_JIS")]
-    [InlineData("ISO-8859-8")]
-    [InlineData("unknown")]
-    public void Encoding_that_may_differ_from_git_is_refused(string encoding)
+    [InlineData("Shift_JIS", "m")]
+    [InlineData("ISO-8859-8", "m")]
+    [InlineData("unknown", "m")]
+    [InlineData("cp932", "\u0087\u0090")]
+    public void Encoding_that_may_differ_from_git_is_refused(string encoding, string message)
     {
         var ids = _sample.Create([new(Files("a=1")), new(Files("a=2"), 0)]);
         var content = Git.Git("cat-file", "commit", $"{ids[1]}");
         var headers = content.IndexOf("\n\n", StringComparison.Ordinal);
-        var id = ObjectId.Parse(Git.GitWithInput(Encoding.ASCII.GetBytes($"{content[..headers]}\nencoding {encoding}\n\nm\n"), "hash-object", "-t", "commit", "-w", "--stdin"));
+        var id = ObjectId.Parse(Git.GitWithInput(Encoding.Latin1.GetBytes($"{content[..headers]}\nencoding {encoding}\n\n{message}\n"), "hash-object", "-t", "commit", "-w", "--stdin"));
         using var repository = Open(Git);
 
         Assert.Equal(GitFeature.CommitSetting, Assert.Throws<GitFeatureNotSupportedException>(() => repository.CherryPick(id, ids[0], Options, Cancellation)).Feature);
