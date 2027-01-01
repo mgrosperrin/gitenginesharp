@@ -6,8 +6,6 @@ namespace GitEngineSharp;
 /// <remarks>The methods read the repository, which must still be open.</remarks>
 public sealed class GitTreeMerge
 {
-    private readonly GitRepository _repository;
-
     internal GitTreeMerge(
         GitRepository repository,
         GitTreeSnapshot tree,
@@ -16,13 +14,16 @@ public sealed class GitTreeMerge
         IReadOnlyList<GitRelocatedFile> relocatedFiles,
         bool isRenameDetectionLimited)
     {
-        _repository = repository;
+        Repository = repository;
         Tree = tree;
         Conflicts = conflicts;
         ConflictedFiles = conflictedFiles;
         RelocatedFiles = relocatedFiles;
         IsRenameDetectionLimited = isRenameDetectionLimited;
     }
+
+    /// <summary>The repository, with the objects of the merge.</summary>
+    internal GitRepository Repository { get; }
 
     /// <summary>Whether everything was merged. If not, the tree must not be used for a commit before someone has solved the conflicts.</summary>
     public bool IsClean => Conflicts.Count == 0;
@@ -60,7 +61,7 @@ public sealed class GitTreeMerge
     /// <returns>The file, as Git stores it. For a symbolic link, this is its target.</returns>
     /// <exception cref="GitException">There is no file at this path, this is a submodule, or the file is corrupted or exceeds 1 GB.</exception>
     public GitBlob ReadFile(GitPath path, CancellationToken cancellationToken = default) =>
-        new TreeLookup(_repository, TreeId).Find(path, cancellationToken) is { Mode: not (GitFileMode.Directory or GitFileMode.Submodule) } entry
+        new TreeLookup(Repository, TreeId).Find(path, cancellationToken) is { Mode: not (GitFileMode.Directory or GitFileMode.Submodule) } entry
             ? ReadBlob(entry.Id, cancellationToken)
             : throw new GitException($"The merged tree has no file '{UntrustedText.Neutralize(path.ToString())}'.");
 
@@ -73,5 +74,5 @@ public sealed class GitTreeMerge
     /// <returns>The file, as Git stores it.</returns>
     /// <exception cref="GitObjectNotFoundException">The object is not known.</exception>
     /// <exception cref="GitException">The object is not a blob, is corrupted or exceeds 1 GB.</exception>
-    public GitBlob ReadBlob(ObjectId id, CancellationToken cancellationToken = default) => _repository.ReadBlob(id, cancellationToken);
+    public GitBlob ReadBlob(ObjectId id, CancellationToken cancellationToken = default) => Repository.ReadBlob(id, cancellationToken);
 }

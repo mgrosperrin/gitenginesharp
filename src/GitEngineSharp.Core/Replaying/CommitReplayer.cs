@@ -67,6 +67,26 @@ internal sealed class CommitReplayer
             new Versions(source.Commit.Id, label, parentId, parentLabel), ontoId, id => new ReplayedCommit(id, message, () => Write(GetAuthor()), GetCommitter), cancellationToken);
     }
 
+    /// <summary>Merges a branch into a single commit.</summary>
+    public GitCommitReplay Squash(ObjectId branchId, ObjectId ontoId, CancellationToken cancellationToken)
+    {
+        var message = CombinedCommit.Prepare(_options.Message!, new CommitMessage(_repository.Configuration));
+        GetAuthor();
+        GetCommitter();
+        var onto = _repository.ReadCommit(_repository.Objects.Peel(ontoId, cancellationToken), cancellationToken);
+        var options = _options.Merge ?? new GitTreeMergeOptions();
+        var merge = CommitMerger.Merge(_repository, onto.Id, branchId, options with { OursLabel = options.OursLabel ?? "HEAD" }, cancellationToken);
+        return CreateResult(merge, onto, new ReplayedCommit(onto.Id, message, () => Write(GetAuthor()), GetCommitter));
+    }
+
+    /// <summary>Finds who creates a commit.</summary>
+    /// <exception cref="GitException">Nothing tells it.</exception>
+    internal static GitIdentity GetCommitter(GitRepository repository, GitIdentity? given) => given ?? repository.Disk?.Identities.GetCommitter(isStrict: true)
+        ?? throw new GitException("A repository in memory does not know who creates the commit. The options must give the committer.");
+
+    private static GitCommitReplay CreateResult(GitTreeMerge merge, GitCommit onto, ReplayedCommit commit) => new(
+        !merge.IsClean ? GitReplayStatus.Conflicts : merge.TreeId == onto.TreeId ? GitReplayStatus.Unchanged : GitReplayStatus.Created, merge, commit);
+
     private static string Write(GitIdentity identity)
     {
         var writer = new ArrayBufferWriter<byte>();
@@ -74,7 +94,7 @@ internal sealed class CommitReplayer
         return Encoding.Latin1.GetString(writer.WrittenSpan);
     }
 
-    private static void ThrowIfNul(string text)
+    internal static void ThrowIfNul(string text)
     {
         if (text.Contains('\0', StringComparison.Ordinal))
         {
@@ -82,7 +102,7 @@ internal sealed class CommitReplayer
         }
     }
 
-    private static (string Commit, string Parent) CreateLabels(SourceCommit source)
+    internal static (string Commit, string Parent) CreateLabels(SourceCommit source)
     {
         var title = GitText.Decode(Encoding.Latin1.GetBytes(source.Title), null).TrimEnd('\r');
         title = title.Length > MaxLabelTitleLength ? title[..MaxLabelTitleLength] : title;
@@ -130,15 +150,13 @@ internal sealed class CommitReplayer
         };
         var theirs = versions.Theirs ?? GitTree.Create([], _repository.HashAlgorithm).Id;
         var merge = CommitMerger.Merge(_repository, versions.Base, onto.Id, theirs, options, cancellationToken);
-        var status = !merge.IsClean ? GitReplayStatus.Conflicts : merge.TreeId == onto.TreeId ? GitReplayStatus.Unchanged : GitReplayStatus.Created;
-        return new GitCommitReplay(status, merge, createCommit(onto.Id));
+        return CreateResult(merge, onto, createCommit(onto.Id));
     }
 
     private string GetMessage(string message) =>
         _options.Message is { } given ? Encoding.Latin1.GetString(GitText.StrictUtf8.GetBytes(given)) : message;
 
-    private GitIdentity GetCommitter() => _options.Committer ?? _repository.Disk?.Identities.GetCommitter(isStrict: true)
-        ?? throw new GitException("A repository in memory does not know who creates the commit. The options must give the committer.");
+    private GitIdentity GetCommitter() => GetCommitter(_repository, _options.Committer);
 
     private GitIdentity GetAuthor() => _options.Author ?? _options.Committer ?? _repository.Disk!.Identities.GetAuthor();
 

@@ -322,6 +322,35 @@ public sealed class GitRemote : IDisposable
     }
 
     /// <summary>
+    /// Sends the new commits of a rebase, and replaces the history of a branch with them, unless the branch has changed since it was read, like
+    /// "git push --force-with-lease". <b>Commits that only this branch had are lost.</b>
+    /// </summary>
+    /// <param name="rebase">The rebase, which must be complete. The server must already have the commits that were rebased and those that received them.</param>
+    /// <param name="branch">
+    /// The state of the branch, from <see cref="GetBranchAsync"/>. Read it before the history that you rebase, not just before this call:
+    /// it is what protects the commits that someone else has pushed in the meantime.
+    /// </param>
+    /// <param name="cancellationToken">
+    /// Cancels the operation. Once everything has been sent, this gives a <see cref="GitPushOutcomeUnknownException"/>.
+    /// </param>
+    /// <returns>What the server did. If the branch has changed, it is left as it is. Many servers refuse this for some branches.</returns>
+    /// <exception cref="ArgumentException">The rebase has conflicts, or uses another hash algorithm than the server.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">The transport is not supported.</exception>
+    /// <exception cref="GitPushOutcomeUnknownException">Everything was sent, but the result is unknown.</exception>
+    /// <exception cref="GitException">For any other type, the server refused the request, and the branch was not changed.</exception>
+    /// <exception cref="HttpRequestException">The connection failed before the end of the sending. The branch was not changed.</exception>
+    /// <exception cref="IOException">The connection was lost before the sending. The branch was not changed.</exception>
+    public Task<GitPushResult> ForcePushAsync(GitRebase rebase, GitBranchTip branch, CancellationToken cancellationToken = default)
+    {
+        CheckPush(null).ThrowIfUnsupported();
+        ArgumentNullException.ThrowIfNull(rebase);
+        ArgumentNullException.ThrowIfNull(branch);
+        return !rebase.IsComplete || rebase.TipId.Algorithm != branch.HashAlgorithm
+            ? throw new ArgumentException("The rebase has conflicts, or uses another hash algorithm than the repository.", nameof(rebase))
+            : _pusher.UpdateAsync(branch.ReferenceName, branch.CommitId, rebase.TipId, rebase.Objects, MovedReason, cancellationToken);
+    }
+
+    /// <summary>
     /// Makes a branch point to a commit that the server already has, unless the branch has changed since it was read, like
     /// "git push --force-with-lease". <b>Commits that only this branch had are lost.</b>
     /// </summary>

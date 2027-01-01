@@ -12,6 +12,9 @@ internal sealed class CommitMessage
     /// <summary>The start of the lines to remove, or null to keep all of them.</summary>
     private readonly string? _comment;
 
+    /// <summary>The start of the lines that are comments in an editor, or null if Git chooses it according to the message.</summary>
+    private readonly string? _marker;
+
     /// <summary>Whether the configuration chooses how to clean up.</summary>
     private readonly bool _isConfigured;
 
@@ -21,6 +24,7 @@ internal sealed class CommitMessage
     {
         const string Key = "commit.cleanup";
         var mode = configuration?.GetString(Key);
+        _marker = configuration is null ? DefaultMarker : ReadMarker(configuration);
         _isConfigured = mode is not (null or "default");
         switch (mode)
         {
@@ -31,7 +35,7 @@ internal sealed class CommitMessage
                 _isVerbatim = true;
                 break;
             case "strip":
-                _comment = ReadMarker(configuration!);
+                _comment = _marker;
                 break;
             default:
                 throw new GitInvalidDataException($"The value of '{Key}' is invalid.");
@@ -54,6 +58,12 @@ internal sealed class CommitMessage
     public string CleanCopy(string message, bool hasNewLine) => _isVerbatim || !(_isConfigured || hasNewLine)
         ? message
         : RemoveSpaces(message, _comment is null ? null : Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(_comment)));
+
+    /// <summary>
+    /// Gives the message of several commits that are combined, in which each character stands for one byte. Git always removes the lines that are
+    /// comments, whatever "commit.cleanup" says.
+    /// </summary>
+    public string CleanCombination(string message) => RemoveSpaces(message, _marker is null ? null : Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(_marker)));
 
     /// <summary>Gives the message that Git leaves in the file "COMMIT_EDITMSG": with its comments.</summary>
     public string CleanForEditor(string message) => _isVerbatim ? message : RemoveSpaces(message, null);

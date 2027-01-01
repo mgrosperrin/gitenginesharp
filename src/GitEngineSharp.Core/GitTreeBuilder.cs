@@ -34,6 +34,9 @@ public sealed class GitTreeBuilder
     private readonly ObjectId? _originalId;
     private readonly GitRepositoryOptions _options;
 
+    // The objects of the merge from which the builder was created, if any.
+    private readonly IReadOnlyCollection<ObjectSource> _merged = [];
+
     // What is known to be in the tree of this commit: it will not be sent again.
     private readonly HashSet<ObjectId> _knownIds = [];
 
@@ -56,9 +59,10 @@ public sealed class GitTreeBuilder
         _options = options ?? new GitRepositoryOptions();
     }
 
-    private GitTreeBuilder(GitRepository repository, ObjectId treeId, GitRepositoryOptions options)
+    private GitTreeBuilder(GitRepository repository, ObjectId treeId, GitRepositoryOptions options, IReadOnlyCollection<ObjectSource> merged)
         : this(repository.HashAlgorithm, options)
     {
+        _merged = merged;
         _repository = repository;
         _originalId = treeId;
         _knownIds.Add(treeId);
@@ -82,7 +86,18 @@ public sealed class GitTreeBuilder
         GitRepository repository, ObjectId commitId, GitRepositoryOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(repository);
-        return new GitTreeBuilder(repository, repository.ReadCommit(commitId, cancellationToken).TreeId, options ?? new GitRepositoryOptions());
+        return new GitTreeBuilder(repository, repository.ReadCommit(commitId, cancellationToken).TreeId, options ?? new GitRepositoryOptions(), []);
+    }
+
+    /// <summary>Starts from the result of a merge, in order to solve its conflicts: its files can contain conflict markers.</summary>
+    /// <param name="merge">The merge. Its repository must not be disposed before the last build.</param>
+    /// <param name="options">What to do with files that need Git LFS or an external filter. By default, they are refused.</param>
+    /// <returns>A builder that contains all the files of the merge. The tree that it builds also has the objects of the merge that it still uses.</returns>
+    /// <exception cref="GitException">The root directory contains a dangerous name. The same applies to other directories when they are changed.</exception>
+    public static GitTreeBuilder FromMerge(GitTreeMerge merge, GitRepositoryOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(merge);
+        return new GitTreeBuilder(merge.Repository, merge.TreeId, options ?? new GitRepositoryOptions(), merge.Tree.Objects);
     }
 
     /// <summary>
@@ -360,7 +375,10 @@ public sealed class GitTreeBuilder
             }
         }
 
-        return new GitTreeSnapshot(root!, objects.Values, isUnchanged: root!.Id == _originalId);
+        IReadOnlyCollection<ObjectSource> created = _merged.Count == 0
+            ? objects.Values
+            : Merging.TreeObjects.FindUsed(root!, [.. objects.Values, .. _merged], CancellationToken.None);
+        return new GitTreeSnapshot(root!, created, isUnchanged: root!.Id == _originalId);
 
         void AddObject(ObjectId id, ObjectSource? source)
         {

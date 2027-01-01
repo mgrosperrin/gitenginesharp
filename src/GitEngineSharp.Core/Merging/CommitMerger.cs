@@ -55,11 +55,11 @@ internal sealed class CommitMerger
 
     /// <summary>Merges a version into the result of a previous merge.</summary>
     public static GitTreeMerge Merge(
-        GitRepository repository, ObjectId? baseId, GitTreeMerge ours, ObjectId theirsId, GitTreeMergeOptions options, CancellationToken cancellationToken)
+        GitRepository repository, ObjectId? baseId, GitTreeSnapshot ours, ObjectId theirsId, GitTreeMergeOptions options, CancellationToken cancellationToken)
     {
         using var objects = new MergeObjects(repository.Objects);
-        objects.Add(ours.Tree);
-        return Merge(repository, objects, baseId, ours.TreeId, theirsId, options, hasPreviousMerge: true, cancellationToken);
+        objects.Add(ours);
+        return Merge(repository, objects, baseId, ours.Id, theirsId, options, hasPreviousMerge: true, cancellationToken);
     }
 
     private static GitTreeMerge Merge(
