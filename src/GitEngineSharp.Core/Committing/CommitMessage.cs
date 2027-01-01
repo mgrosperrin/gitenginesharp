@@ -12,11 +12,17 @@ internal sealed class CommitMessage
     /// <summary>The start of the lines to remove, or null to keep all of them.</summary>
     private readonly string? _comment;
 
+    /// <summary>Whether the configuration chooses how to clean up.</summary>
+    private readonly bool _isConfigured;
+
+    /// <param name="configuration">The configuration of the repository, or null if it is in memory.</param>
     /// <exception cref="GitInvalidDataException">A setting is invalid.</exception>
-    public CommitMessage(GitConfiguration configuration)
+    public CommitMessage(GitConfiguration? configuration)
     {
         const string Key = "commit.cleanup";
-        switch (configuration.GetString(Key))
+        var mode = configuration?.GetString(Key);
+        _isConfigured = mode is not (null or "default");
+        switch (mode)
         {
             // The last one only has an effect in an editor.
             case null or "default" or "whitespace" or "scissors":
@@ -25,7 +31,7 @@ internal sealed class CommitMessage
                 _isVerbatim = true;
                 break;
             case "strip":
-                _comment = ReadMarker(configuration);
+                _comment = ReadMarker(configuration!);
                 break;
             default:
                 throw new GitInvalidDataException($"The value of '{Key}' is invalid.");
@@ -38,6 +44,16 @@ internal sealed class CommitMessage
 
     /// <summary>Gives the message to store.</summary>
     public string Clean(string message) => _isVerbatim ? message : RemoveSpaces(message, _comment);
+
+    /// <summary>
+    /// Gives the message to store for a commit that is replayed, such as by "git cherry-pick". It stays as it is, unless the configuration says
+    /// otherwise or a line was added to it.
+    /// </summary>
+    /// <param name="message">The message, in which each character stands for one byte.</param>
+    /// <param name="hasNewLine">Whether a line was added.</param>
+    public string CleanCopy(string message, bool hasNewLine) => _isVerbatim || !(_isConfigured || hasNewLine)
+        ? message
+        : RemoveSpaces(message, _comment is null ? null : Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(_comment)));
 
     /// <summary>Gives the message that Git leaves in the file "COMMIT_EDITMSG": with its comments.</summary>
     public string CleanForEditor(string message) => _isVerbatim ? message : RemoveSpaces(message, null);

@@ -108,6 +108,8 @@ internal static class HeaderFormat
         private readonly ReadOnlySpan<byte> _headers = headers;
         private readonly ReadOnlySpan<byte> _message = message;
 
+        public ReadOnlySpan<byte> Headers => _headers;
+
         public void Deconstruct(out ReadOnlySpan<byte> headers, out ReadOnlySpan<byte> message)
         {
             headers = _headers;

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace GitEngineSharp.Objects;
@@ -42,4 +43,28 @@ internal static class GitText
             return Encoding.Latin1.GetString(text);
         }
     }
+
+    /// <summary>
+    /// Makes a text valid in UTF-8, as Git does when it writes a commit: each byte that is not valid becomes the Latin-1 character of the same
+    /// value. Git also refuses the code points that Unicode reserves for internal use, such as U+FFFE.
+    /// </summary>
+    public static byte[] RepairUtf8(ReadOnlySpan<byte> text)
+    {
+        var writer = new ArrayBufferWriter<byte>(text.Length + 1);
+        while (!text.IsEmpty)
+        {
+            var isValid = Rune.DecodeFromUtf8(text, out var rune, out var length) == OperationStatus.Done && !IsReserved(rune.Value);
+            if (!isValid)
+            {
+                (rune, length) = (new Rune((char)text[0]), 1);
+            }
+
+            writer.Advance(rune.EncodeToUtf8(writer.GetSpan(4)));
+            text = text[length..];
+        }
+
+        return writer.WrittenSpan.ToArray();
+    }
+
+    private static bool IsReserved(int value) => (value & 0xFFFE) == 0xFFFE || value is >= 0xFDD0 and <= 0xFDEF;
 }
