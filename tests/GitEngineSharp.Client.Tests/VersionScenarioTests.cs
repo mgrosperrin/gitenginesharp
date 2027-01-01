@@ -70,6 +70,7 @@ public sealed class VersionScenarioTests
             try
             {
                 var nearest = repository.FindNearestTag(repository.Head.TargetId!.Value, VersionTags, Cancellation);
+                Assert.NotEqual(1, depth);
                 Assert.Equal($"refs/tags/v1.1.0 {expected}", $"{nearest?.Tag.Name} {nearest?.Distance}");
             }
             catch (GitTruncatedHistoryException)
@@ -98,6 +99,8 @@ public sealed class VersionScenarioTests
         server.Commit("main", 1);
         git.Git("switch", "-q", "-c", "feature/search");
         server.Commit("feature/search", 3);
+        git.Git("switch", "-q", "release/1.1");
+        server.Commit("release/1.1", 2);
         git.Git("switch", "-q", "main");
         server.Commit("main", 2);
         git.Git("tag", "deployed");

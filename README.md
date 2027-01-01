@@ -248,7 +248,7 @@ await repository.SwitchAsync("main", cancellationToken: cancellationToken);
 - A commit can never write outside the working directory or in `.git`. Two files that would have the same name on the disk, such as `a` and `A` on Windows, are an error, where Git keeps only one.
 - A submodule only gets an empty directory, as with Git by default.
 
-This finds the last version and the number of commits since then, which is what a tool needs to calculate the next version:
+This finds the nearest version tag in the history of the current commit, like `git describe`, and the number of commits since then. This is what a tool needs to calculate the next version:
 
 ```csharp
 using var project = GitRepository.Open(path);
@@ -259,10 +259,11 @@ var options = new GitNearestTagOptions
     Filter = t => t.Name.ToString().StartsWith("refs/tags/v", StringComparison.Ordinal),
 };
 var nearest = project.FindNearestTag(head.TargetId!.Value, options, cancellationToken);
-Console.WriteLine($"{nearest?.Tag.Name}, {nearest?.Distance} commits ago, on {head.SymbolicTarget?.ToString() ?? "no branch"}");
+Console.WriteLine(nearest is null ? "No version yet" : $"{nearest.Tag.Name}, {nearest.Distance} commits ago");
+Console.WriteLine(head.SymbolicTarget?.ToString() ?? "No current branch");
 ```
 
-If the clone is shallow and the missing commits could change the result, `FindNearestTag` throws `GitTruncatedHistoryException` instead of giving a wrong version.
+If the clone is shallow and the missing commits could change the result, `FindNearestTag` throws `GitTruncatedHistoryException` instead of giving a wrong version. The tags must have been fetched: some build servers leave them out.
 
 ## Unsupported features
 

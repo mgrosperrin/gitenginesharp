@@ -131,7 +131,8 @@ internal static class ReadmeExample
             Filter = t => t.Name.ToString().StartsWith("refs/tags/v", StringComparison.Ordinal),
         };
         var nearest = project.FindNearestTag(head.TargetId!.Value, options, cancellationToken);
-        Console.WriteLine($"{nearest?.Tag.Name}, {nearest?.Distance} commits ago, on {head.SymbolicTarget?.ToString() ?? "no branch"}");
+        Console.WriteLine(nearest is null ? "No version yet" : $"{nearest.Tag.Name}, {nearest.Distance} commits ago");
+        Console.WriteLine(head.SymbolicTarget?.ToString() ?? "No current branch");
 
         // </version>
     }
