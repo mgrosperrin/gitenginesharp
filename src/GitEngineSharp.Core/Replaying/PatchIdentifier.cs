@@ -63,7 +63,10 @@ internal sealed class PatchIdentifier(GitRepository repository, ObjectId treeId)
     private bool IsText(GitPath path, ReadOnlyMemory<byte> before, ReadOnlyMemory<byte> after)
     {
         var attribute = _attributes.Get(path)["diff"];
-        var isBinary = attribute.State == AttributeState.Value ? repository.Configuration?.GetBoolean($"diff.{attribute.Text}.binary") : null;
+        var key = $"diff.{attribute.Text}.binary";
+        var isBinary = attribute.State == AttributeState.Value && !"auto".Equals(repository.Configuration?.GetString(key), StringComparison.OrdinalIgnoreCase)
+            ? repository.Configuration?.GetBoolean(key)
+            : null;
         return attribute.State switch
         {
             AttributeState.Set => true,

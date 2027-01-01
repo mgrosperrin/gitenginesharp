@@ -86,6 +86,7 @@ public sealed class RebaseTests : IDisposable
     [InlineData("a diff", null, true)]
     [InlineData("a diff=x", null, true)]
     [InlineData("a diff=x", "true", false)]
+    [InlineData("a diff=x", "auto", true)]
     public void Whitespace_counts_in_binary_files_only(string attributes, string? isBinary, bool isApplied)
     {
         if (isBinary is not null)
