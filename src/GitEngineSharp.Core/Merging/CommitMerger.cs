@@ -55,11 +55,11 @@ internal sealed class CommitMerger
 
     /// <summary>Merges a version into the result of a previous merge.</summary>
     public static GitTreeMerge Merge(
-        GitRepository repository, ObjectId? baseId, GitTreeMerge ours, ObjectId theirsId, GitTreeMergeOptions options, CancellationToken cancellationToken)
+        GitRepository repository, ObjectId? baseId, GitTreeSnapshot ours, ObjectId theirsId, GitTreeMergeOptions options, CancellationToken cancellationToken)
     {
         using var objects = new MergeObjects(repository.Objects);
-        objects.Add(ours.Tree);
-        return Merge(repository, objects, baseId, ours.TreeId, theirsId, options, hasPreviousMerge: true, cancellationToken);
+        objects.Add(ours);
+        return Merge(repository, objects, baseId, ours.Id, theirsId, options, hasPreviousMerge: true, cancellationToken);
     }
 
     private static GitTreeMerge Merge(
@@ -88,7 +88,7 @@ internal sealed class CommitMerger
     /// Reads the attributes in our tree, which is what Git finds in the working tree when it starts a merge, and in the files that the
     /// configuration gives.
     /// </summary>
-    private static AttributeReader CreateAttributes(GitRepository repository, ObjectId ourTree, MergeSettings settings)
+    public static AttributeReader CreateAttributes(GitRepository repository, ObjectId ourTree, MergeSettings settings)
     {
         var tree = new TreeLookup(repository, ourTree);
         return new AttributeReader(

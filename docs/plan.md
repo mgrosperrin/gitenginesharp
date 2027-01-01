@@ -82,9 +82,10 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 | Signature required but no signing function supplied | Commit, tag, cherry-pick, revert, rebase | **Yes** | Object created without a signature |
 | Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading, merge, status, remove, commit, checkout | **Yes** | Original objects used |
 | `i18n.commitEncoding` other than UTF-8, or changes set aside by `git merge --autostash` | Commit | No | |
-| `i18n.commitEncoding` other than UTF-8, or a commit in an encoding that .NET lacks or converts differently from Git | Cherry-pick, revert | No | |
+| `i18n.commitEncoding` other than UTF-8, or a commit in an encoding that .NET lacks or converts differently from Git | Cherry-pick, revert, rebase, squash | No | |
 | Settings `trailer.*`, or `core.commentChar` other than `#` | Cherry-pick with the line "(cherry picked from commit ...)" | No | |
 | `revert.reference=true`, if the application does not give the message | Revert | No | |
+| `rebase.rebaseMerges`, or `rebase.backend=apply` | Rebase | No | |
 | `notes.rewriteRef` | Amending a commit | No | |
 | Submodule whose files must be deleted | Remove, unless only the index changes | No | |
 | `merge.renormalize=true` | Merge | No | |
@@ -237,6 +238,16 @@ The [README](../README.md#what-works-today) shows it in full.
 - The author and the message are copied as bytes, after a conversion to UTF-8. The signature and the other headers are not kept.
 - After a conflict, `GitCommitReplay.CreateCommit` creates the commit from the tree that solves it.
 - Known differences with Git: short IDs in the markers always have 7 digits and at most 4,096 characters of the title, a commit after which the history is truncated is refused instead of being taken for a first commit. If both sides add a file that one of them has renamed, Git can commit conflict markers without reporting them: here, this is a conflict.
+
+### API for rebase and squash
+
+- `GitRepository.PlanRebase` gives the list of `git rebase`, as data that the caller can change. Merges and commits whose changes are already in the other branch are left out and reported. Like `git patch-id`, this comparison ignores whitespace and line numbers, except in binary files. The attributes of the branch and the configuration tell which files are binary.
+- `Rebase` applies the list, where each step merges into the tree of the previous one, and stops at the first conflict. `GitRebase.Continue` takes the tree that solves it and gives another result.
+- `GitRemote.ForcePushAsync` sends all the new commits with the trees and files of each of them, and replaces the branch with a lease.
+- `Squash` merges a branch into a single commit whose only parent is the target.
+- The number of commits is limited by `GitRebaseOptions`, and the created objects to 2 GB.
+- `rebase.autoSquash` only concerns `git rebase --interactive`, and `rebase.updateRefs` and `notes.rewriteRef` only references: they have no effect.
+- Known differences with Git, all with a changed list: if the first of several combined commits no longer changes anything, the next ones are not combined with the commit before it. If the combination changes nothing, it is left out instead of stopping. If the last one no longer changes anything, its message is left out without the comments that Git then forgets in the message. Comments are kept in a message that the caller gives.
 
 ## 5. Security
 

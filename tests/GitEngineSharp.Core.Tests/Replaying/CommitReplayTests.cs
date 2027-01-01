@@ -403,17 +403,17 @@ public sealed class CommitReplayTests : IDisposable
     }
 
     /// <summary>Opens a repository without the configuration of the machine.</summary>
-    private static GitRepository Open(TestRepository git, GitRepositoryOptions? options = null)
+    internal static GitRepository Open(TestRepository git, GitRepositoryOptions? options = null)
     {
         var variables = new Dictionary<string, string> { ["GIT_CONFIG_NOSYSTEM"] = "1", ["GIT_CONFIG_GLOBAL"] = Path.Join(git.Root, "empty.config") };
         return GitRepository.Open(git.Path, options, RepositoryEnvironment.Read(variables.GetValueOrDefault) with { IsOwned = _ => true });
     }
 
-    private static GitIdentity CreateIdentity(string name, string email) =>
+    internal static GitIdentity CreateIdentity(string name, string email) =>
         new(name, email, DateTimeOffset.FromUnixTimeSeconds(1700000000).ToOffset(TimeSpan.FromHours(1)));
 
     /// <summary>The files are written "path=lines", where each word is a line, separated by ";".</summary>
-    private static Dictionary<string, TestFile> Files(string text) =>
+    internal static Dictionary<string, TestFile> Files(string text) =>
         text.Split(';').Select(f => f.Split('=')).ToDictionary(p => p[0], p => (TestFile)(p[1].Replace(' ', '\n') + "\n"));
 
     private void AssertSame(string[] arguments, ObjectId onto, GitCommitReplay replay) => AssertSame(Git, arguments, onto, replay);

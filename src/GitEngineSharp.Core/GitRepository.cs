@@ -460,7 +460,7 @@ public sealed partial class GitRepository : IDisposable
         }
 
         CheckMerge().ThrowIfUnsupported();
-        return CommitMerger.Merge(this, baseId, ours, theirsId, options ?? new GitTreeMergeOptions(), cancellationToken);
+        return CommitMerger.Merge(this, baseId, ours.Tree, theirsId, options ?? new GitTreeMergeOptions(), cancellationToken);
     }
 
     /// <summary>Closes the files and releases the memory. The repository must no longer be used.</summary>

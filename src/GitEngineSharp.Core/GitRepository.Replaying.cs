@@ -20,6 +20,15 @@ public sealed partial class GitRepository
     public bool IsRevertSupported => IsSupported(() => CheckRevert(null));
 
     /// <summary>
+    /// Whether <see cref="PlanRebase"/> and <see cref="Rebase"/> can work. False in the same cases as <see cref="IsCherryPickSupported"/>, or if
+    /// "rebase.rebaseMerges" is set or "rebase.backend" is "apply": Git then creates other commits.
+    /// </summary>
+    public bool IsRebaseSupported => IsSupported(CheckRebase);
+
+    /// <summary>Whether <see cref="Squash"/> can work. False in the same cases as <see cref="IsCherryPickSupported"/>.</summary>
+    public bool IsSquashSupported => IsSupported(CheckReplay);
+
+    /// <summary>
     /// Applies the changes of a commit to another one, like "git cherry-pick". Nothing is written to the repository, no branch moves, no hook is run,
     /// and no working tree is needed.
     /// </summary>
@@ -96,6 +105,112 @@ public sealed partial class GitRepository
 
         CheckRevert(options.Message).ThrowIfUnsupported();
         return new CommitReplayer(this, options).Revert(commitId, ontoId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Lists the commits that <see cref="Rebase"/> will apply, like "git rebase --onto": those that a branch has and that another one lacks, except the
+    /// merges and the commits whose changes the other branch already has.
+    /// </summary>
+    /// <param name="branchId">The last commit of the branch to rebase, or an annotated tag.</param>
+    /// <param name="upstreamId">The last commit of the other branch, or an annotated tag. If the two have nothing in common, all the commits of the first one are listed.</param>
+    /// <param name="ontoId">The commit that receives the other ones, or null for <paramref name="upstreamId"/>.</param>
+    /// <param name="options">The limits, or null for the default ones.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The plan, which can be changed. What was left out is in it too.</returns>
+    /// <remarks>Commits are not moved according to titles such as "fixup! ...".</remarks>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitFeatureNotSupportedException"><see cref="IsRebaseSupported"/> is false.</exception>
+    /// <exception cref="GitTruncatedHistoryException">The history is truncated: the commits are not all known.</exception>
+    /// <exception cref="GitException">An ID does not designate a commit, an object is corrupted, or a limit of the options is exceeded.</exception>
+    public GitRebasePlan PlanRebase(
+        ObjectId branchId, ObjectId upstreamId, ObjectId? ontoId = null, GitRebaseOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        CheckRebase().ThrowIfUnsupported();
+        return new RebasePlanner(this, options ?? new GitRebaseOptions()).Create(branchId, upstreamId, ontoId ?? upstreamId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Applies commits one after the other onto another one, like "git rebase". Nothing is written to the repository, no branch moves, no hook is run, and
+    /// no working tree is needed.
+    /// </summary>
+    /// <param name="plan">What to do, from <see cref="PlanRebase"/> or made by the caller.</param>
+    /// <param name="options">How to do it, or null for the default choices of Git.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The new commits. If there is a conflict, those before it, and what is needed to continue.</returns>
+    /// <remarks>
+    /// The new commits have the same IDs as with Git. The author, the date and the message are kept as with <see cref="CherryPick"/>, but not the signature.
+    /// Commits that would no longer change anything are left out, as with "--empty=drop".
+    /// </remarks>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitFeatureNotSupportedException">
+    /// <see cref="IsRebaseSupported"/> is false, an external program should merge a file, or a commit has an encoding that may not be converted exactly like
+    /// Git.
+    /// </exception>
+    /// <exception cref="GitTruncatedHistoryException">The history is truncated after a commit: its changes are not known.</exception>
+    /// <exception cref="GitException">
+    /// A commit is a merge, cannot be copied or is not one, the committer is not known, a limit is exceeded, or a merge is not possible.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The first step is not <see cref="GitRebaseAction.Pick"/>, the committer cannot be written, or a message is invalid Unicode.
+    /// </exception>
+    public GitRebase Rebase(GitRebasePlan plan, GitRebaseOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        CheckRebase().ThrowIfUnsupported();
+        return new RebaseRunner(this, plan, options ?? new GitRebaseOptions(), cancellationToken).Run(cancellationToken);
+    }
+
+    /// <summary>
+    /// Merges a branch into a single commit, like "git merge --squash" then "git commit", or the "squash and merge" of a server. Nothing is written to the
+    /// repository, no branch moves, no hook is run, and no working tree is needed.
+    /// </summary>
+    /// <param name="branchId">The last commit of the branch, or an annotated tag.</param>
+    /// <param name="ontoId">The commit that receives the changes, or an annotated tag. It is the only parent of the new commit.</param>
+    /// <param name="options">
+    /// How to do it. <see cref="GitReplayOptions.Message"/> is required. The author is <see cref="GitReplayOptions.Author"/> or, failing that, the same as
+    /// for <see cref="Revert"/>.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>The new commit, or why there is none. A conflict is a result, not an exception.</returns>
+    /// <exception cref="ArgumentException">
+    /// There is no message or it is invalid Unicode, an identity cannot be written, or <see cref="GitReplayOptions.Mainline"/> or
+    /// <see cref="GitReplayOptions.RecordsOrigin"/> is given: they have no meaning here.
+    /// </exception>
+    /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
+    /// <exception cref="GitFeatureNotSupportedException"><see cref="IsSquashSupported"/> is false, or an external program should merge a file.</exception>
+    /// <exception cref="GitTruncatedHistoryException">The history is truncated before the common ancestor.</exception>
+    /// <exception cref="GitException">
+    /// The author or the committer is not known, the merge is not possible, or the two commits have no common ancestor and the merge options do not allow it.
+    /// </exception>
+    public GitCommitReplay Squash(ObjectId branchId, ObjectId ontoId, GitReplayOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Message is null || options.Mainline is not null || options.RecordsOrigin)
+        {
+            throw new ArgumentException("A squash needs a message, and has neither a main line nor a single origin.", nameof(options));
+        }
+
+        CheckReplay().ThrowIfUnsupported();
+        return new CommitReplayer(this, options).Squash(branchId, ontoId, cancellationToken);
+    }
+
+    /// <summary>Adds the settings that make "git rebase" create other commits.</summary>
+    private OperationSupport CheckRebase()
+    {
+        const string MergesKey = "rebase.rebaseMerges";
+        const string BackendKey = "rebase.backend";
+        var support = CheckReplay();
+        if (Configuration?.GetString(MergesKey) is "rebase-cousins" or "no-rebase-cousins" || Configuration?.GetBoolean(MergesKey) == true)
+        {
+            support.Require(GitFeature.CommitSetting, $"the setting '{MergesKey}'");
+        }
+
+        if (Configuration?.GetString(BackendKey) == "apply")
+        {
+            support.Require(GitFeature.CommitSetting, $"the setting '{BackendKey}'", "Use 'merge', which is the default value.");
+        }
+
+        return support;
     }
 
     private OperationSupport CheckReplay()
