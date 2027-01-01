@@ -20,7 +20,8 @@ public sealed record GitReplayOptions
 
     /// <summary>
     /// Whether the message of a cherry-pick ends with "(cherry picked from commit ...)", like "git cherry-pick -x". As in Git, the spaces at the
-    /// end of lines and the superfluous empty lines are then removed from the message. Not possible for a revert.
+    /// end of lines and the superfluous empty lines are then removed from the message. Not possible for a revert, nor
+    /// if the configuration has settings such as "trailer.separators" or another "core.commentChar" than "#", which change where Git adds this line.
     /// </summary>
     public bool RecordsOrigin { get; init; }
 

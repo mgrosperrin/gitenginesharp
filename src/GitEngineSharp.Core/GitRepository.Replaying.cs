@@ -8,7 +8,8 @@ public sealed partial class GitRepository
 {
     /// <summary>
     /// Whether <see cref="CherryPick"/> can work. False in the same cases as <see cref="IsMergeTreesSupported"/>, or if the configuration asks for a
-    /// signature or for another encoding than UTF-8. The files are not examined: one of them can still need an external program.
+    /// signature or for another encoding than UTF-8. Neither the files nor the commits are examined: a file can still need an external program, and a
+    /// commit can have an encoding that is not supported. <see cref="GitReplayOptions.RecordsOrigin"/> has other conditions.
     /// </summary>
     public bool IsCherryPickSupported => IsSupported(CheckReplay);
 
@@ -35,7 +36,8 @@ public sealed partial class GitRepository
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
     /// <exception cref="GitFeatureNotSupportedException">
     /// <see cref="IsCherryPickSupported"/> is false, or an external program should merge a file. This is only known once a file needs it, but
-    /// nothing was changed.
+    /// nothing was changed. Also if the commit has an encoding that may not be converted exactly like Git, such as Shift_JIS, or if the
+    /// configuration changes what <see cref="GitReplayOptions.RecordsOrigin"/> does.
     /// </exception>
     /// <exception cref="GitTruncatedHistoryException">The history is truncated after the commit: its changes are not known.</exception>
     /// <exception cref="GitException">
@@ -46,8 +48,15 @@ public sealed partial class GitRepository
     public GitCommitReplay CherryPick(
         ObjectId commitId, ObjectId ontoId, GitReplayOptions? options = null, CancellationToken cancellationToken = default)
     {
-        CheckReplay().ThrowIfUnsupported();
-        return new CommitReplayer(this, options ?? new GitReplayOptions()).CherryPick(commitId, ontoId, cancellationToken);
+        options ??= new GitReplayOptions();
+        var support = CheckReplay();
+        if (options.RecordsOrigin)
+        {
+            CheckFooter(support);
+        }
+
+        support.ThrowIfUnsupported();
+        return new CommitReplayer(this, options).CherryPick(commitId, ontoId, cancellationToken);
     }
 
     /// <summary>
@@ -66,7 +75,7 @@ public sealed partial class GitRepository
     /// <exception cref="GitObjectNotFoundException">An object is not in the repository.</exception>
     /// <exception cref="GitFeatureNotSupportedException">
     /// <see cref="IsRevertSupported"/> is false, or an external program should merge a file. This is only known once a file needs it, but nothing
-    /// was changed.
+    /// was changed. Also if the commit has an encoding that may not be converted exactly like Git, such as Shift_JIS.
     /// </exception>
     /// <exception cref="GitTruncatedHistoryException">The history is truncated after the commit: its changes are not known.</exception>
     /// <exception cref="GitException">
@@ -98,6 +107,19 @@ public sealed partial class GitRepository
         }
 
         return support;
+    }
+
+    /// <summary>Records the settings that change which lines at the end of a message belong together: a new one may need an empty line before it.</summary>
+    private void CheckFooter(OperationSupport support)
+    {
+        foreach (var entry in Configuration?.Entries ?? [])
+        {
+            if (entry.Key.StartsWith("trailer.", StringComparison.Ordinal)
+                || (entry.Key is "core.commentchar" or "core.commentstring" && entry.Value != "#"))
+            {
+                support.Require(GitFeature.CommitSetting, $"the setting '{entry.Key}' with {nameof(GitReplayOptions)}.{nameof(GitReplayOptions.RecordsOrigin)}");
+            }
+        }
     }
 
     private OperationSupport CheckRevert(string? message)

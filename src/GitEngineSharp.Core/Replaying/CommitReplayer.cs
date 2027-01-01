@@ -11,6 +11,9 @@ internal sealed class CommitReplayer
 {
     private const int ShortIdLength = 7;
 
+    // Conflict markers repeat the title. A hostile one must not fill the memory.
+    private const int MaxLabelTitleLength = 4096;
+
     private readonly GitRepository _repository;
     private readonly GitReplayOptions _options;
 
@@ -56,6 +59,9 @@ internal sealed class CommitReplayer
         var origin = source.Commit.ParentIds.Count > 1 ? $"{source.Commit.Id}, reversing\nchanges made to {parentId}" : $"{source.Commit.Id}";
         var message = new CommitMessage(_repository.Configuration).CleanCopy(GetMessage($"{title}\n\nThis reverts commit {origin}.\n"), hasNewLine: false);
         ThrowIfNul(message);
+
+        // As for the committer, this error must not depend on the result of the merge.
+        GetAuthor();
         var (label, parentLabel) = CreateLabels(source);
         return Replay(
             new Versions(source.Commit.Id, label, parentId, parentLabel), ontoId, id => new ReplayedCommit(id, message, () => Write(GetAuthor()), GetCommitter), cancellationToken);
@@ -79,6 +85,7 @@ internal sealed class CommitReplayer
     private static (string Commit, string Parent) CreateLabels(SourceCommit source)
     {
         var title = GitText.Decode(Encoding.Latin1.GetBytes(source.Title), null).TrimEnd('\r');
+        title = title.Length > MaxLabelTitleLength ? title[..MaxLabelTitleLength] : title;
         var label = GitConflictMarkers.ToLabel($"{source.Commit.Id.ToString()[..ShortIdLength]} ({title})");
         return (label, $"parent of {label}");
     }

@@ -50,7 +50,6 @@ public sealed class CommitReplayTests : IDisposable
     [InlineData("\u00E9t\u00C3\u00A9 \u00ED\u00A0\u0080 \u00EF\u00BF\u00BE \u00EF\u00B7\u0090 \u00C3\n")]
     [InlineData("\u00E9t\u00E9\n", "encoding ISO-8859-1\n")]
     [InlineData("\u00A4\n", "encoding ISO-8859-15\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n a\n -----END PGP SIGNATURE-----\nother b\n")]
-    [InlineData("\u00E9t\u00E9\n", "encoding unknown\n")]
     [InlineData("Title\n", "", "author \u00C9 <a@x> 1500000000 +0000")]
     [InlineData("Title\n", "encoding ISO-8859-1\n", "author \u00C9 <a@x> 1500000000 +0000")]
     [InlineData("Title\n", "", "author  A  <a b> 12 +9")]
@@ -265,6 +264,37 @@ public sealed class CommitReplayTests : IDisposable
         {
             Assert.Equal(feature, Assert.Throws<GitFeatureNotSupportedException>(() => repository.CherryPick(ids[1], ids[0], Options, Cancellation)).Feature);
         }
+    }
+
+    [Theory]
+    [InlineData("trailer.separators", "=:")]
+    [InlineData("trailer.ack.key", "Acked-by")]
+    [InlineData("core.commentChar", ";")]
+    public void Settings_that_change_the_last_lines_are_refused_with_the_origin(string key, string value)
+    {
+        var ids = _sample.Create([new(Files("a=1")), new(Files("a=2"), 0)]);
+        Git.Git("config", key, value);
+        using var repository = Open(Git);
+
+        Assert.NotNull(repository.CherryPick(ids[1], ids[0], Options, Cancellation).Commit);
+        var error = Assert.Throws<GitFeatureNotSupportedException>(() => repository.CherryPick(ids[1], ids[0], Options with { RecordsOrigin = true }, Cancellation));
+        Assert.Equal(GitFeature.CommitSetting, error.Feature);
+    }
+
+    [Theory]
+    [InlineData("Shift_JIS")]
+    [InlineData("ISO-8859-8")]
+    [InlineData("unknown")]
+    public void Encoding_that_may_differ_from_git_is_refused(string encoding)
+    {
+        var ids = _sample.Create([new(Files("a=1")), new(Files("a=2"), 0)]);
+        var content = Git.Git("cat-file", "commit", $"{ids[1]}");
+        var headers = content.IndexOf("\n\n", StringComparison.Ordinal);
+        var id = ObjectId.Parse(Git.GitWithInput(Encoding.ASCII.GetBytes($"{content[..headers]}\nencoding {encoding}\n\nm\n"), "hash-object", "-t", "commit", "-w", "--stdin"));
+        using var repository = Open(Git);
+
+        Assert.Equal(GitFeature.CommitSetting, Assert.Throws<GitFeatureNotSupportedException>(() => repository.CherryPick(id, ids[0], Options, Cancellation)).Feature);
+        Assert.Equal(GitFeature.CommitSetting, Assert.Throws<GitFeatureNotSupportedException>(() => repository.Revert(id, ids[1], Options, Cancellation)).Feature);
     }
 
     [Fact]

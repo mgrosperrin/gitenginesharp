@@ -82,7 +82,8 @@ A feature is optional if the operation still makes sense without it. In "ignore"
 | Signature required but no signing function supplied | Commit, tag, cherry-pick, revert, rebase | **Yes** | Object created without a signature |
 | Replacement references (`refs/replace`) or grafts (`info/grafts`) | History reading, merge, status, remove, commit, checkout | **Yes** | Original objects used |
 | `i18n.commitEncoding` other than UTF-8, or changes set aside by `git merge --autostash` | Commit | No | |
-| `i18n.commitEncoding` other than UTF-8 | Cherry-pick, revert | No | |
+| `i18n.commitEncoding` other than UTF-8, or a commit in an encoding that .NET lacks or converts differently from Git | Cherry-pick, revert | No | |
+| Settings `trailer.*`, or `core.commentChar` other than `#` | Cherry-pick with the line "(cherry picked from commit ...)" | No | |
 | `revert.reference=true`, if the application does not give the message | Revert | No | |
 | `notes.rewriteRef` | Amending a commit | No | |
 | Submodule whose files must be deleted | Remove, unless only the index changes | No | |
@@ -235,7 +236,7 @@ The [README](../README.md#what-works-today) shows it in full.
 - No branch moves and nothing is written, so no hook is run. The commit is pushed with the tree of its merge.
 - The author and the message are copied as bytes, after a conversion to UTF-8. The signature and the other headers are not kept.
 - After a conflict, `GitCommitReplay.CreateCommit` creates the commit from the tree that solves it.
-- Known differences with Git: short IDs in the markers always have 7 digits, a commit after which the history is truncated is refused instead of being taken for a first commit, and the settings `trailer.*` are not read by the equivalent of `-x`. If both sides add a file that one of them has renamed, Git can commit conflict markers without reporting them: here, this is a conflict.
+- Known differences with Git: short IDs in the markers always have 7 digits and at most 4,096 characters of the title, a commit after which the history is truncated is refused instead of being taken for a first commit. If both sides add a file that one of them has renamed, Git can commit conflict markers without reporting them: here, this is a conflict.
 
 ## 5. Security
 

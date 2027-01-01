@@ -1,4 +1,5 @@
 using System.Text;
+using GitEngineSharp.Conversion;
 using GitEngineSharp.Objects;
 
 namespace GitEngineSharp.Replaying;
@@ -9,10 +10,11 @@ namespace GitEngineSharp.Replaying;
 /// </summary>
 internal sealed class SourceCommit
 {
+    /// <exception cref="GitFeatureNotSupportedException">The commit is in an encoding that may not be converted exactly like Git.</exception>
     public SourceCommit(GitCommit commit)
     {
         Commit = commit;
-        var (headers, message) = HeaderFormat.Split(ConvertToUtf8(commit.Content.Span));
+        var (headers, message) = HeaderFormat.Split(ConvertToUtf8(commit));
         while (Author is null && !headers.IsEmpty)
         {
             var (name, value) = HeaderFormat.ReadHeader(ref headers);
@@ -38,17 +40,24 @@ internal sealed class SourceCommit
     /// <summary>The first line of the message.</summary>
     public string Title { get; }
 
-    private static ReadOnlySpan<byte> ConvertToUtf8(ReadOnlySpan<byte> content)
+    private static ReadOnlySpan<byte> ConvertToUtf8(GitCommit commit)
     {
+        var name = HeaderFormat.FindEncodingName(HeaderFormat.Split(commit.Content.Span).Headers);
+        if (name is null || WorkingTreeEncoding.IsUtf8(name))
+        {
+            return commit.Content.Span;
+        }
+
+        var encoding = WorkingTreeEncoding.Find(name) ?? throw new GitFeatureNotSupportedException(
+            GitFeature.CommitSetting, $"the encoding '{UntrustedText.Neutralize(name)}' of the commit {commit.Id}", "Its message could differ from the one that Git would write.");
         try
         {
-            return HeaderFormat.FindEncoding(HeaderFormat.Split(content).Headers) is { } encoding
-                ? GitText.StrictUtf8.GetBytes(encoding.GetString(content))
-                : content;
+            return encoding.ToRepository(commit.Content).Span;
         }
-        catch (DecoderFallbackException)
+        catch (GitInvalidDataException)
         {
-            return content;
+            // Git also leaves it as it is.
+            return commit.Content.Span;
         }
     }
 
