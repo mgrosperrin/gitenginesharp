@@ -9,7 +9,7 @@ public enum GitTreeConflictKind
     /// </summary>
     Content,
 
-    /// <summary>Both sides changed a file that cannot be merged line by line. It has our version.</summary>
+    /// <summary>Both sides changed a file that cannot be merged line by line, because it is binary or exceeds 512 MB. It has our version.</summary>
     Binary,
 
     /// <summary>One side deleted a file that the other one changed. It has the changed version.</summary>

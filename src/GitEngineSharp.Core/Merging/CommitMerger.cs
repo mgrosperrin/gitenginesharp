@@ -137,6 +137,8 @@ internal sealed class CommitMerger
             var ancestor = GitCommit.Create(result.TreeId, [current.Ours.Id, current.Theirs.Id], _nobody, _nobody, "Merged common ancestors");
             _objects.Add(ancestor);
             next.Ancestor = ancestor.Id;
+            _objects.ForgetExcept(
+                pending.SelectMany(p => new[] { p.Ours.TreeId, p.Theirs.TreeId, graph.Get(p.Ancestor!.Value, cancellationToken).TreeId }), cancellationToken);
         }
 
         void Start(CommitNode first, CommitNode second)

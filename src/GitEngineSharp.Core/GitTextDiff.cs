@@ -12,7 +12,7 @@ namespace GitEngineSharp;
 public sealed class GitTextDiff
 {
     // Git's default value of core.bigFileThreshold.
-    private const int MaxContentLength = 512 * 1024 * 1024;
+    internal const int MaxContentLength = 512 * 1024 * 1024;
     private const int BinaryDetectionLength = 8000;
 
     private readonly LineSet _oldLines;

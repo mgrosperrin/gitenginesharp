@@ -59,7 +59,8 @@ internal sealed class FileMerger(MergeObjects objects, AttributeReader attribute
 
         // Something else than a file has no line in common with a file.
         var ancestor = @base is { } version && version.Mode.IsRegular() ? version : (GitFileVersion?)null;
-        if (driver.Method != MergeMethod.Binary)
+        var isTooLarge = new[] { ancestor?.Id, ours.Id, theirs.Id }.Any(id => id is { } blob && objects.FindLength(blob) > GitTextDiff.MaxContentLength);
+        if (driver.Method != MergeMethod.Binary && !isTooLarge)
         {
             var merge = GitContentMerge.Merge(
                 ancestor is { } known ? Read(known.Id, cancellationToken) : default,

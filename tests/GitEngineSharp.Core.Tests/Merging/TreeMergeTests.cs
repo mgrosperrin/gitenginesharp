@@ -334,6 +334,30 @@ public sealed class TreeMergeTests : IDisposable
     }
 
     [Fact]
+    public void A_file_over_the_limit_of_git_is_binary()
+    {
+        // A file of zeros, which Git does not read and that takes little space once compressed.
+        var git = _sample.Trees.Git;
+        var path = Path.Join(git.Root, "large");
+        using (var file = File.Create(path))
+        {
+            file.SetLength((512L << 20) + 1);
+        }
+
+        var large = ObjectId.Parse(git.Git("hash-object", "-w", "--no-filters", path));
+        var ids = CreateCommits("a=1;b=1", "a=2;b=1", "a=3;b=1");
+        var ours = CreateTree(large);
+
+        var merge = Merge(ids[0], ours, ids[2]);
+
+        Assert.Equal(["Binary:a"], GetConflicts(merge));
+        Assert.Equal(ours, merge.TreeId);
+
+        ObjectId CreateTree(ObjectId blob) => ObjectId.Parse(git.GitWithInput(
+            Encoding.ASCII.GetBytes($"100644 blob {blob}\ta\n"), "mktree"));
+    }
+
+    [Fact]
     public void Nothing_to_merge_gives_the_same_tree()
     {
         var ids = _sample.Create([new TestCommit(Parse("a=1")), new TestCommit(Parse("a=1;b=1"), 0)]);
