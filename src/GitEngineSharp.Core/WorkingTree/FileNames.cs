@@ -22,7 +22,7 @@ internal static class FileNames
         }
         catch (DecoderFallbackException e)
         {
-            throw new IOException($"The file '{UntrustedText.Neutralize(path.ToString())}' cannot be read: its path is not valid UTF-8.", e);
+            throw new IOException($"The file '{UntrustedText.Neutralize(path.ToString())}' cannot be used: its path is not valid UTF-8.", e);
         }
 
         // Windows would silently designate something else, such as a device.

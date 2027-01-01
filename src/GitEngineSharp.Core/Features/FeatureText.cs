@@ -21,7 +21,6 @@ internal static class FeatureText
         GitFeature.RebaseInstruction => "This rebase instruction",
         GitFeature.RepositoryFormat => "This repository format",
         GitFeature.WorkingTreeEncoding => "This encoding of files",
-        GitFeature.Checkout => "Writing files in a working directory",
         GitFeature.TransferSetting => "This setting about the exchanges with a server",
         GitFeature.UnencryptedTransport => "The http:// transport without the consent of the application",
         GitFeature.CommitSetting => "This setting or this state about the creation of commits",

@@ -330,7 +330,7 @@ public class GitRemoteTests
         Assert.Equal("README.md\nversion.txt", repository.Git("ls-tree", "-r", "--name-only", "main"));
 
         var path = Path.Join(repository.Root, "local");
-        using var local = await remote.CloneAsync(path, new GitCloneOptions { WithoutFiles = true }, Cancellation);
+        using var local = await remote.CloneAsync(path, cancellationToken: Cancellation);
         using var origin = GitRemote.Open(local, httpOptions: new GitHttpOptions { HttpClient = client });
         await ReadmeExample.SynchronizeAsync(local, origin, Cancellation);
         Assert.Equal(repository.Git("rev-parse", "main"), repository.Git("rev-parse", "copy-of-main"));
@@ -343,6 +343,7 @@ public class GitRemoteTests
         await File.WriteAllTextAsync(Path.Join(path, "new.txt"), "new\n", Cancellation);
         await ReadmeExample.CommitAsync(local, origin, Cancellation);
         Assert.Equal("Describe the change", repository.Git("log", "-1", "--format=%s", "main"));
+        await ReadmeExample.SwitchAsync(path, Cancellation);
     }
 
     [Theory]

@@ -206,7 +206,7 @@ internal sealed class ContentComparer
     }
 
     /// <summary>Reads a ".gitattributes" file or, if it is not in the working tree, what the index has for it.</summary>
-    private AttributeContent? ReadAttributes(GitPath path)
+    public AttributeContent? ReadAttributes(GitPath path)
     {
         if (_files.Read(path) is not null && AttributeSources.ReadFile(_files.GetFullPath(path), followsLinks: false) is { } content)
         {

@@ -448,8 +448,7 @@ public sealed class GitRemote : IDisposable
     }
 
     /// <summary>
-    /// Clones the repository to the disk, like "git clone": the result can be used by Git too. For now, the files of the working directory
-    /// are not written: see <see cref="GitCloneOptions.WithoutFiles"/>.
+    /// Clones the repository to the disk, like "git clone", and writes the files of the current branch: the result can be used by Git too.
     /// </summary>
     /// <param name="path">The directory to create. If it exists, it must be empty.</param>
     /// <param name="options">How to create the repository.</param>
@@ -457,16 +456,16 @@ public sealed class GitRemote : IDisposable
     /// <returns>The repository, to dispose of after use. Credentials are never written in it.</returns>
     /// <remarks>
     /// If the method fails, it deletes what it created. If the configuration of the user replaces the URL ("url.*.insteadOf"), it fails:
-    /// give the URL that Git would use.
+    /// give the URL that Git would use. The submodules are not cloned: each of them has an empty directory, as Git does by default.
     /// </remarks>
     /// <exception cref="ArgumentException">An option is invalid.</exception>
     /// <exception cref="GitFeatureNotSupportedException">
-    /// The transport is not supported, the configuration of the user asks for something that is not supported, or files would have to be
-    /// written.
+    /// The transport is not supported, the configuration of the user asks for something that is not supported, or a file needs a filter or an
+    /// encoding that is not supported: see <see cref="GitCloneOptions.RepositoryOptions"/> and <see cref="GitCloneOptions.WithoutFiles"/>.
     /// </exception>
     /// <exception cref="GitException">
-    /// The directory is not empty, or the server refused the request, gave an invalid or incomplete answer, or does not have a requested
-    /// branch.
+    /// The directory is not empty, the server refused the request, gave an invalid or incomplete answer, or does not have a requested
+    /// branch, or the name of a file is not possible on this system.
     /// </exception>
     /// <exception cref="HttpRequestException">The server could not be reached.</exception>
     /// <exception cref="IOException">The connection was lost during the answer, or a file cannot be written.</exception>
@@ -479,12 +478,6 @@ public sealed class GitRemote : IDisposable
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         _fetch.Support.ThrowIfUnsupported();
-        if (!options.IsBare && !options.WithoutFiles)
-        {
-            throw new GitFeatureNotSupportedException(
-                GitFeature.Checkout, "a clone with a working directory", $"Set {nameof(GitCloneOptions)}.{nameof(GitCloneOptions.WithoutFiles)}, or clone a bare repository.");
-        }
-
         var configuration = new GitConfiguration(environment.Sources);
         var settings = FetchSettings.CreateForClone(options.Fetch ?? new GitFetchOptions(), configuration, options.IsBare);
         var support = new OperationSupport(options.RepositoryOptions ?? new GitRepositoryOptions());
@@ -502,7 +495,14 @@ public sealed class GitRemote : IDisposable
                 options,
                 environment,
                 _fetch.Url,
-                repository => CheckFetch(repository, settings.RemoteName).ThrowIfUnsupported(),
+                repository =>
+                {
+                    CheckFetch(repository, settings.RemoteName).ThrowIfUnsupported();
+                    if (!options.IsBare && !options.WithoutFiles)
+                    {
+                        repository.CheckSwitch().ThrowIfUnsupported();
+                    }
+                },
                 cancellationToken),
             cancellationToken).ConfigureAwait(false);
         directory.Keep();

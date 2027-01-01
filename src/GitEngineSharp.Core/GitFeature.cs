@@ -61,9 +61,6 @@ public enum GitFeature
     /// </summary>
     WorkingTreeEncoding,
 
-    /// <summary>Writing the files of a commit in a working directory.</summary>
-    Checkout,
-
     /// <summary>A setting of Git that changes how to exchange with a server, such as "http.proxy" or "remote.origin.mirror".</summary>
     TransferSetting,
 

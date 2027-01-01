@@ -38,8 +38,9 @@ public class DiskCloneTests
     {
         await using var server = await FetchServer.StartAsync();
         var local = new LocalRepository(server.Repository, Path.Join(server.Repository.Root, "a", "b"));
-        using (var clone = await CloneAsync(server, local.FullPath, new GitCloneOptions { WithoutFiles = true }))
+        using (var clone = await CloneAsync(server, local.FullPath, new GitCloneOptions()))
         {
+            Assert.True(File.Exists(Path.Join(local.FullPath, "file")));
             Assert.Equal(server.Resolve("main"), clone.Head.TargetId);
             Assert.Equal(5, clone.CountHistory(clone.Head.TargetId!.Value, null, Cancellation));
             server.Commit("main", 1);
@@ -47,9 +48,39 @@ public class DiskCloneTests
         }
 
         local.AssertClean();
-        local.Git("checkout", "-q", "main");
         Assert.Equal("", local.Git("status", "--porcelain"));
-        Assert.True(File.Exists(Path.Join(local.FullPath, "file")));
+    }
+
+    [Fact]
+    public async Task Failure_during_the_checkout_leaves_nothing()
+    {
+        await using var server = await FetchServer.StartAsync();
+        var git = server.Repository;
+        Directory.CreateDirectory(Path.Join(git.Path, "dir", "sub"));
+        await File.WriteAllTextAsync(Path.Join(git.Path, "dir", "sub", "x"), "\u20ac", Cancellation);
+        git.Git("add", "dir");
+        await File.WriteAllTextAsync(Path.Join(git.Path, ".gitattributes"), "x working-tree-encoding=ISO-8859-1\n", Cancellation);
+        git.Git("add", ".gitattributes");
+        git.Git("commit", "-q", "-m", "m");
+        var path = Path.Join(git.Root, "local");
+
+        // The application stops when it receives the warning, once all the files are written.
+        var options = new GitCloneOptions { OnWarning = _ => throw new InvalidOperationException() };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CloneAsync(server, path, options));
+        Assert.False(Directory.Exists(path));
+        var warnings = new List<string>();
+        (await CloneAsync(server, path, new GitCloneOptions { OnWarning = warnings.Add })).Dispose();
+        Assert.Single(warnings);
+
+        await File.WriteAllTextAsync(Path.Join(git.Path, ".gitattributes"), "x filter=lfs\n", Cancellation);
+        git.Git("commit", "-q", "-m", "m", ".gitattributes");
+        path = Path.Join(git.Root, "other");
+        var error = await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => CloneAsync(server, path, new GitCloneOptions()));
+        Assert.Equal(GitFeature.Lfs, error.Feature);
+        Assert.False(Directory.Exists(path));
+        var ignored = new GitRepositoryOptions { Lfs = GitUnsupportedFeatureBehavior.Ignore };
+        (await CloneAsync(server, path, new GitCloneOptions { RepositoryOptions = ignored })).Dispose();
+        Assert.Equal("\u20ac", await File.ReadAllTextAsync(Path.Join(path, "dir", "sub", "x"), Cancellation));
     }
 
     [Fact]
@@ -59,11 +90,6 @@ public class DiskCloneTests
         var root = Path.Join(server.Repository.Root, "root");
         var path = Path.Join(root, "a", "b");
         Directory.CreateDirectory(root);
-
-        // Before anything: files would have to be written.
-        var error = await Assert.ThrowsAsync<GitFeatureNotSupportedException>(() => server.Remote.CloneAsync(path, null, Cancellation));
-        Assert.Equal(GitFeature.Checkout, error.Feature);
-        Assert.Empty(Directory.GetFileSystemEntries(root));
 
         foreach (var isBare in new[] { false, true })
         {
